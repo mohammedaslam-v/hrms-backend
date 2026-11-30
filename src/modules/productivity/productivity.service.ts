@@ -228,6 +228,9 @@ export class ProductivityService implements IProductivityService {
         { leaveType, isHalfDay: false, halfDaySession: null },
         d.reason,
         `Marked automatically by the productivity rule: ${d.reason}`,
+        // A late half day already on the date is widened to the full day; the
+        // attendance row is written just below.
+        { system: true },
       );
       await this.attendanceRepository.saveManualDay({
         employeeId: e.id,

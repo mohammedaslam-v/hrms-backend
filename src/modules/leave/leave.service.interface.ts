@@ -124,7 +124,16 @@ export interface ILeaveService {
      * choosing it says the day was a working day (the saved manual row then
      * marks it working for every later read).
      */
-    options?: { allowOffDay?: boolean },
+    options?: {
+      allowOffDay?: boolean;
+      /**
+       * The caller is one of the system's own rules (auto-close, productivity)
+       * acting as the employee, not an admin. A single-day request already on
+       * the date is then edited without the admin check, and the attendance
+       * row is left to the caller, which has already written it.
+       */
+      system?: boolean;
+    },
   ): Promise<string | null>;
 }
 
