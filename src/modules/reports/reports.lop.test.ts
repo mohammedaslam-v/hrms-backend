@@ -146,6 +146,40 @@ test('LOP report detects Half-Day LOP for late login >= 25 min without leave bal
   assert.equal(report.totals?.lopDays, 0.5);
 });
 
+test('LOP report lists only unpaid days: a late half day the balance paid for, or never charged, is not LOP', async () => {
+  const service = createMockLopService({
+    employees: [employee(1, 'BAM-001', 'Paid Late'), employee(2, 'BAM-002', 'Uncharged Late')],
+    punches: [
+      {
+        // Before 25 Nov 2026 the old code charged 0.5 Earned when the balance allowed.
+        employeeId: 1,
+        date: '2026-10-05',
+        status: 'Half day',
+        loginAt: '10:40:00',
+        lateByMinutes: 40,
+        leaveType: 'Earned',
+      },
+      {
+        // A late punch with no leave behind it (October history): HD, never deducted.
+        employeeId: 2,
+        date: '2026-10-05',
+        status: 'Late',
+        loginAt: '10:50:00',
+        lateByMinutes: 50,
+        leaveType: null,
+      },
+    ],
+  });
+
+  const report = await service.generateReport(
+    { type: 'lop', period: 'range', from: '2026-10-05', to: '2026-10-05' },
+    1,
+  );
+
+  assert.equal(report.rows.length, 0);
+  assert.equal(report.totals?.lopDays, 0);
+});
+
 test('LOP report detects Full-Day LOP for auto-closed missed check-out', async () => {
   const service = createMockLopService({
     employees: [employee(1, 'BAM-001', 'Forgetful Worker')],
