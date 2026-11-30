@@ -1052,6 +1052,9 @@ export class AttendanceService implements IAttendanceService {
           open.date,
           { leaveType: 'Unpaid', isHalfDay: false, halfDaySession: null },
           'Auto-closed: Missed check-out (LOP)',
+          undefined,
+          // A late half day already on the date is widened to the full day.
+          { system: true },
         );
       } catch {
         // Leave record synchronization fallback; attendance is already marked LOP.

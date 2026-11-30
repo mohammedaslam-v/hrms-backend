@@ -11,6 +11,7 @@ import {
   isSpecialSeniorApprover,
   isTwoLevelLeave,
   LeaveLedger,
+  LeaveRequestRecord,
   LeaveType,
   LedgerRow,
   monthKeyOf,
@@ -692,6 +693,24 @@ export class LeaveService implements ILeaveService {
       throw ApiError.forbidden('Only administrators can edit approved leave requests.');
     }
 
+    const edited = await this.applyApprovedEdit(adminId, viewer?.fullName || 'Admin', dto, {
+      clearAttendance: true,
+    });
+    return { view: await this.getApprovals(adminId), ...edited };
+  }
+
+  /**
+   * The edit itself, after authorization. Shared by an admin's edit and by the
+   * system acting on its own rules (the auto-close of a missed check-out), which
+   * has no admin behind it and has already written the attendance row itself —
+   * hence `clearAttendance`.
+   */
+  private async applyApprovedEdit(
+    actorId: number,
+    actorName: string,
+    dto: EditApprovedLeaveDto,
+    options: { clearAttendance: boolean },
+  ): Promise<{ message: string; updatedRequest: LeaveRequestRecord }> {
     const request = await this.leaveRepository.findById(dto.requestId);
     if (!request) {
       throw ApiError.notFound('That leave request could not be found.');
@@ -778,7 +797,6 @@ export class LeaveService implements ILeaveService {
       newUnpaidDays = projected.lopDays;
     }
 
-    const adminName = viewer?.fullName || 'Admin';
     await this.leaveRepository.updateApprovedLeave(request.id, {
       fromDate: dto.fromDate,
       toDate: dto.toDate,
@@ -788,11 +806,11 @@ export class LeaveService implements ILeaveService {
       halfDaySession: dto.isHalfDay ? (dto.halfDaySession as any) : null,
       leaveType: dto.leaveType,
       adminNote: trimmedNote,
-      adminName,
+      adminName: actorName,
     });
 
     await this.leaveRepository.recordAudit(
-      adminId,
+      actorId,
       'leave.approved_edited',
       request.id,
       {
@@ -816,15 +834,17 @@ export class LeaveService implements ILeaveService {
       },
     );
 
-    const clearedAttendanceCount = await this.leaveRepository.clearAttendanceForLeaveDates(
-      request.employeeId,
-      dto.fromDate,
-      dto.toDate,
-      dto.leaveType,
-      dto.isHalfDay,
-      adminId,
-      request.ref,
-    );
+    const clearedAttendanceCount = options.clearAttendance
+      ? await this.leaveRepository.clearAttendanceForLeaveDates(
+          request.employeeId,
+          dto.fromDate,
+          dto.toDate,
+          dto.leaveType,
+          dto.isHalfDay,
+          actorId,
+          request.ref,
+        )
+      : 0;
 
     const updatedRequest = await this.leaveRepository.findById(request.id);
     const daysDiff = Math.round((request.days - newDays) * 10) / 10;
@@ -841,11 +861,7 @@ export class LeaveService implements ILeaveService {
       message += ` Past attendance on ${clearedAttendanceCount} day(s) cleared.`;
     }
 
-    return {
-      view: await this.getApprovals(adminId),
-      message,
-      updatedRequest: updatedRequest!,
-    };
+    return { message, updatedRequest: updatedRequest! };
   }
 
   async deleteRequest(adminId: number, requestId: number, note: string): Promise<DeleteLeaveResult> {
@@ -921,7 +937,7 @@ export class LeaveService implements ILeaveService {
     choice: DayLeaveChoice | null,
     note: string,
     decisionNote?: string,
-    options?: { allowOffDay?: boolean },
+    options?: { allowOffDay?: boolean; system?: boolean },
   ): Promise<string | null> {
     const existing = await this.leaveRepository.findOverlapping(employeeId, date, date);
 
@@ -963,7 +979,7 @@ export class LeaveService implements ILeaveService {
         (!choice.isHalfDay || existing.halfDaySession === choice.halfDaySession);
       if (sameAlready) return null;
 
-      const result = await this.editApproved(adminId, {
+      const dto = {
         requestId: existing.id,
         fromDate: date,
         toDate: date,
@@ -971,7 +987,15 @@ export class LeaveService implements ILeaveService {
         isHalfDay: choice.isHalfDay,
         halfDaySession: choice.halfDaySession,
         adminNote: note,
-      });
+      };
+      // The system's own rules (auto-close, productivity) run as the employee,
+      // who is no admin, and have already written the attendance row: the
+      // request just has to follow. Until 30 Nov 2026 this went through the
+      // admin-only edit, was refused, and the refusal was swallowed — a late
+      // half day then stayed 0.5 while the attendance row said a full day.
+      const result = options?.system
+        ? await this.applyApprovedEdit(adminId, 'System', dto, { clearAttendance: false })
+        : await this.editApproved(adminId, dto);
       return result.message;
     }
 
