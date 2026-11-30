@@ -1223,7 +1223,8 @@ export class ReportsService implements IReportsService {
       employee: string;
       department: string;
       manager: string;
-      lopCategory: 'Half-Day LOP' | 'Full-Day LOP' | 'Half-Day Leave';
+      /** Only unpaid days belong here: this is the deduction list, not a lateness list. */
+      lopCategory: 'Half-Day LOP' | 'Full-Day LOP';
       lopDays: number;
       checkIn: string;
       checkOut: string;
@@ -1267,9 +1268,11 @@ export class ReportsService implements IReportsService {
           continue;
         }
 
-        // 2. Late check-in >= 25 min (Half-Day LOP or Half-Day Leave)
-        if (d.lateByMinutes >= 25 && d.loginAt) {
-          const isLop = d.leaveType === 'Unpaid';
+        // 2. Late check-in >= 25 min, charged as an unpaid half day. A late
+        //    punch the balance paid for (Earned, before 25 Nov 2026) or that
+        //    was never charged at all is not loss of pay, so it is not listed.
+        //    A full unpaid day with a late punch falls through to 4.
+        if (d.lateByMinutes >= 25 && d.loginAt && d.leaveType === 'Unpaid' && d.status === 'Half day') {
           itemsMap.set(key, {
             date: formatDisplayDate(d.date),
             day: d.dayName,
@@ -1278,16 +1281,15 @@ export class ReportsService implements IReportsService {
             employee: e.full_name,
             department: e.department || 'General',
             manager: e.manager_name || '—',
-            lopCategory: isLop ? 'Half-Day LOP' : 'Half-Day Leave',
+            lopCategory: 'Half-Day LOP',
             lopDays: 0.5,
             checkIn: timeLabel(d.loginAt),
             checkOut: timeLabel(d.logoutAt),
             lateBy: d.lateByMinutes,
             reason:
               d.editNote ||
-              (isLop
-                ? `Late check-in by ${d.lateByMinutes}m (no leave balance)`
-                : `Late check-in by ${d.lateByMinutes}m (0.5 Earned leave deducted)`),
+              leaveReq?.reason ||
+              `Late check-in by ${d.lateByMinutes}m (0.5 Unpaid LOP)`,
             _sort: d.date,
           });
           continue;
@@ -1373,7 +1375,7 @@ export class ReportsService implements IReportsService {
 
     // Filter by lopCategory if specified
     if (filter.lopCategory === 'half_day') {
-      allItems = allItems.filter((i) => i.lopCategory === 'Half-Day LOP' || i.lopCategory === 'Half-Day Leave');
+      allItems = allItems.filter((i) => i.lopCategory === 'Half-Day LOP');
     } else if (filter.lopCategory === 'full_day') {
       allItems = allItems.filter((i) => i.lopCategory === 'Full-Day LOP');
     }
@@ -1385,11 +1387,8 @@ export class ReportsService implements IReportsService {
     const totalLopDays = Number(rows.reduce((sum, r) => sum + r.lopDays, 0).toFixed(1));
     const fullDayCount = rows.filter((r) => r.lopCategory === 'Full-Day LOP').length;
     const halfDayCount = rows.filter((r) => r.lopCategory === 'Half-Day LOP').length;
-    const halfDayLeaveCount = rows.filter((r) => r.lopCategory === 'Half-Day Leave').length;
 
-    const note = `Loss of pay (LOP) report covering Half-Day LOP (${halfDayCount}), Full-Day LOP (${fullDayCount})${
-      halfDayLeaveCount > 0 ? `, and Half-Day Leave (${halfDayLeaveCount})` : ''
-    }. Total LOP deduction: ${totalLopDays} day${totalLopDays === 1 ? '' : 's'}.`;
+    const note = `Loss of pay (LOP) report covering Half-Day LOP (${halfDayCount}) and Full-Day LOP (${fullDayCount}). Total LOP deduction: ${totalLopDays} day${totalLopDays === 1 ? '' : 's'}.`;
 
     return {
       type: 'lop',
