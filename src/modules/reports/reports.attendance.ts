@@ -3,6 +3,8 @@ import { isActivityMeasured } from '../attendance/attendance.config';
 import {
   activeHours,
   activeHoursFromSlots,
+  applyBalanceShortfall,
+  BALANCE_SHORTFALL_NOTE,
   countSlots,
   dayNameOf,
   isMarkedOff,
@@ -10,6 +12,7 @@ import {
   isWeeklyOff,
   resolveDayStatus,
   type AttendanceStatus,
+  type MonthSettlement,
   type SlotMask,
   punchOf,
   lateOf,
@@ -214,6 +217,25 @@ export async function loadAttendanceDays(
   }
 
   return byEmployee;
+}
+
+/**
+ * Paid leave the balance could not cover, shown as unpaid — the same reading
+ * the calendar gives. A request is approved as Earned whether or not the
+ * balance can pay for it; the ledger settles that month by month and the
+ * shortfall is deducted from salary. Without this the reports counted such a
+ * day as EL while the calendar and the payslip called it LOP.
+ *
+ * Walks the person's days in date order, the earlier days being the ones the
+ * balance paid for. The day's note says why, so the LOP report can show it.
+ */
+export function settleLeaveShortfall(days: AttendanceDay[], months: MonthSettlement[]): AttendanceDay[] {
+  const settled = applyBalanceShortfall(days, months);
+  return settled.map((day, i) =>
+    day.leaveType === 'Unpaid' && days[i].leaveType !== 'Unpaid'
+      ? { ...day, editNote: day.editNote ?? BALANCE_SHORTFALL_NOTE }
+      : day,
+  );
 }
 
 /**

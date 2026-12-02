@@ -759,7 +759,9 @@ export const BALANCE_SHORTFALL_NOTE = 'Leave balance exhausted · loss of pay';
  * A month the ledger has not settled (a future month, or another leave year)
  * has no row here and is left as it is.
  */
-export function applyBalanceShortfall(bars: WeekBar[], months: MonthSettlement[]): WeekBar[] {
+export function applyBalanceShortfall<
+  T extends { date: string; status: string; leaveType?: string | null; note?: string | null },
+>(bars: T[], months: MonthSettlement[]): T[] {
   const out = bars.map((bar) => ({ ...bar }));
 
   for (const row of months) {
@@ -769,7 +771,7 @@ export function applyBalanceShortfall(bars: WeekBar[], months: MonthSettlement[]
 
     for (const bar of out) {
       if (!bar.date.startsWith(row.month)) continue;
-      if (bar.leaveType === null || bar.leaveType === 'Unpaid') continue;
+      if (bar.leaveType == null || bar.leaveType === 'Unpaid') continue;
       if (bar.status !== 'Leave' && bar.status !== 'Half day') continue;
 
       const weight = bar.status === 'Half day' ? 0.5 : 1;

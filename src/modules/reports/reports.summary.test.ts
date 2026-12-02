@@ -14,7 +14,7 @@ import type { AttendanceRecord, WorkSchedule } from '../attendance/attendance.mo
  *   Sat  earned leave, half day, punched the other half         → Half day, 0.5 EL
  *   Sun  weekly off
  */
-function createService() {
+function createService(ledgerRows: { month: string; taken: number; unpaid: number; lop: number }[] = []) {
   const employees = [
     {
       id: 1,
@@ -95,11 +95,22 @@ function createService() {
     getCurrentEmployee: async (id: number) => ({ id, tiers: ['admin'] }),
   } as never;
 
+  const leaveService = {
+    ledgerRowsThrough: async () => ledgerRows,
+  } as never;
+
   return new ReportsService(
     { findActiveEmployees: async () => employees, findIdentities: async () => [] } as never,
     {} as never,
     authService,
     attendanceRepository,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    leaveService,
   );
 }
 
@@ -133,4 +144,34 @@ test('attendance summary: working days exclude only weekly offs and holidays; EL
   assert.ok(labels.includes('Half-day LOP'));
   assert.ok(labels.includes('Full-day LOP'));
   assert.ok(!labels.includes('Leave'));
+});
+
+test('attendance summary: earned leave the balance could not cover is LOP, as on the calendar', async () => {
+  // The ledger for October: 1.5 paid-type days taken, the balance covered only
+  // 1 of them, so 0.5 day is loss of pay on top of the 1 unpaid day requested.
+  const service = createService([{ month: '2026-10', taken: 1.5, unpaid: 1, lop: 1.5 }]);
+  const report = await service.generateReport(
+    { type: 'attsummary', period: 'range', from: '2026-10-05', to: '2026-10-11' },
+    1,
+  );
+  const row = report.rows[0];
+
+  // Wednesday's full earned day is paid for first and the Saturday half is not.
+  // The walk is in date order, so the earlier day keeps its EL.
+  assert.equal(row.leave, 1);
+  assert.equal(row.halfDayLop, 2);
+  assert.equal(row.fullDayLop, 2);
+  assert.equal(row.workingDays, 6);
+});
+
+test('LOP report lists a shortfall day with the balance note as its reason', async () => {
+  const service = createService([{ month: '2026-10', taken: 1.5, unpaid: 1, lop: 1.5 }]);
+  const report = await service.generateReport(
+    { type: 'lop', period: 'range', from: '2026-10-05', to: '2026-10-11' },
+    1,
+  );
+  const saturday = report.rows.find((r) => String(r.date).includes('10 Oct'));
+  assert.ok(saturday, 'the uncovered half day is listed');
+  assert.equal(saturday.lopCategory, 'Half-Day LOP');
+  assert.match(String(saturday.reason), /balance exhausted/i);
 });

@@ -31,10 +31,12 @@ import {
   loadAttendanceDays,
   lopOf,
   paidLeaveOf,
+  settleLeaveShortfall,
   shiftLabel,
   timeLabel,
   type AttendanceDay,
 } from './reports.attendance';
+import { ILeaveService } from '../leave/leave.service.interface';
 import { ApiError } from '../../utils/api-error';
 import { IOrgRepository } from '../org/org.repository.interface';
 import { buildActiveTimeRows, type ActiveTimeView } from './reports.active-time';
@@ -178,6 +180,8 @@ export class ReportsService implements IReportsService {
     private readonly goalsRepository?: IGoalsRepository,
     /** Who a manager may see: their reporting tree (the Active time tab). */
     private readonly orgRepository?: IOrgRepository,
+    /** The leave ledger, so paid leave the balance could not cover reads as LOP. */
+    private readonly leaveService?: ILeaveService,
   ) {}
 
   /**
@@ -361,6 +365,41 @@ export class ReportsService implements IReportsService {
       await this.lateGrace(to),
       now.time,
     );
+  }
+
+  /**
+   * Attendance with the leave ledger applied: a paid leave day the balance
+   * could not cover is read as unpaid, exactly as the calendar and the payslip
+   * read it. The deduction reports go through here so the two LOP columns of
+   * the summary and the LOP report's list agree with both.
+   *
+   * One ledger per person. Done in batches so a company-wide month does not
+   * open a few hundred connections at once.
+   */
+  private async settledAttendanceFor(
+    employees: { id: number }[],
+    from: string,
+    to: string,
+  ): Promise<Map<number, Map<string, AttendanceDay>>> {
+    const facts = await this.attendanceFor(employees, from, to);
+    if (!this.leaveService) return facts;
+
+    const batch = 20;
+    for (let i = 0; i < employees.length; i += batch) {
+      await Promise.all(
+        employees.slice(i, i + batch).map(async (e) => {
+          const days = facts.get(e.id);
+          if (!days || days.size === 0) return;
+          // No ledger (no leave policy for the year, no profile) means no
+          // shortfall to show, not a failed report.
+          const months = await this.leaveService!.ledgerRowsThrough(e.id, from, to).catch(() => []);
+          if (months.length === 0) return;
+          const settled = settleLeaveShortfall([...days.values()], months);
+          facts.set(e.id, new Map(settled.map((d) => [d.date, d])));
+        }),
+      );
+    }
+    return facts;
   }
 
   /**
@@ -973,7 +1012,7 @@ export class ReportsService implements IReportsService {
       { key: 'punctuality', label: 'Punctuality %', isNumeric: true },
     ];
 
-    const facts = await this.attendanceFor(employees, range.from, range.to);
+    const facts = await this.settledAttendanceFor(employees, range.from, range.to);
 
     const rows = employees.map((e) => {
       const days = [...(facts.get(e.id)?.values() ?? [])];
@@ -1201,7 +1240,7 @@ export class ReportsService implements IReportsService {
       };
     }
 
-    const facts = await this.attendanceFor(employees, range.from, range.to);
+    const facts = await this.settledAttendanceFor(employees, range.from, range.to);
 
     const empIds = employees.map((e) => e.id);
     let approvedLeaves: StoredLeaveRequest[] = [];
@@ -1339,7 +1378,7 @@ export class ReportsService implements IReportsService {
           const defaultReason = isHalf ? 'Marked by admin: Half-Day LOP' : 'Marked by admin: Full-Day LOP';
           const reason =
             d.editNote
-              ? d.editNote.startsWith('Marked') || d.editNote.startsWith('Auto')
+              ? d.editNote.startsWith('Marked') || d.editNote.startsWith('Auto') || d.editNote.startsWith('Leave balance')
                 ? d.editNote
                 : `Marked by admin: ${d.editNote}`
               : leaveReq
