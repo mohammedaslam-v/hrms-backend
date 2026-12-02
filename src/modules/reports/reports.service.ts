@@ -29,6 +29,8 @@ import {
   datesBetween,
   istNow,
   loadAttendanceDays,
+  lopOf,
+  paidLeaveOf,
   shiftLabel,
   timeLabel,
   type AttendanceDay,
@@ -961,7 +963,9 @@ export class ReportsService implements IReportsService {
       { key: 'late', label: 'Late', isNumeric: true },
       { key: 'noLogin', label: 'No login', isNumeric: true },
       { key: 'halfDay', label: 'Half day', isNumeric: true },
-      { key: 'leave', label: 'Leave', isNumeric: true },
+      { key: 'leave', label: 'Earned leave', isNumeric: true },
+      { key: 'halfDayLop', label: 'Half-day LOP', isNumeric: true },
+      { key: 'fullDayLop', label: 'Full-day LOP', isNumeric: true },
       { key: 'weeklyOff', label: 'Weekly off', isNumeric: true },
       { key: 'holiday', label: 'Holiday', isNumeric: true },
       { key: 'totalActive', label: 'Total active hours', isNumeric: true },
@@ -983,10 +987,21 @@ export class ReportsService implements IReportsService {
       const noLogin = count('No login');
       const weeklyOff = count('Weekly off');
       const holiday = count('Holiday');
-      const leave = count('Leave');
 
-      // Days the person was expected in — what the percentages divide by.
-      const workingDays = onTime + late + halfDay + noLogin;
+      // Working days are the calendar: every day in the period the person was
+      // employed, less their weekly offs and declared holidays. A day on leave
+      // is still a working day — it is one they were paid, or charged, for.
+      const workingDays = days.length - weeklyOff - holiday;
+
+      // Paid leave only. Unpaid days are a deduction, listed in their own two
+      // columns by the same rule the LOP report applies day by day.
+      const leave = Math.round(days.reduce((sum, d) => sum + paidLeaveOf(d), 0) * 10) / 10;
+      const halfDayLop = days.filter((d) => lopOf(d) === 'half').length;
+      const fullDayLop = days.filter((d) => lopOf(d) === 'full').length;
+
+      // Days the person was expected in and judged on — what the hours average
+      // and the punctuality divide by. Leave days would only dilute both.
+      const attended = onTime + late + halfDay + noLogin;
       const totalActive = days.reduce((sum, d) => sum + d.activeHours, 0);
 
       return {
@@ -1000,13 +1015,15 @@ export class ReportsService implements IReportsService {
         noLogin,
         halfDay,
         leave,
+        halfDayLop,
+        fullDayLop,
         weeklyOff,
         holiday,
         totalActive: Number(totalActive.toFixed(1)),
-        avgActive: workingDays > 0 ? Number((totalActive / workingDays).toFixed(1)) : 0,
-        // Zero working days gives no punctuality at all. Showing 0% would read
+        avgActive: attended > 0 ? Number((totalActive / attended).toFixed(1)) : 0,
+        // Zero attended days gives no punctuality at all. Showing 0% would read
         // as "always late" for somebody who was on leave for the period.
-        punctuality: workingDays > 0 ? `${((onTime / workingDays) * 100).toFixed(1)}%` : '—',
+        punctuality: attended > 0 ? `${((onTime / attended) * 100).toFixed(1)}%` : '—',
       };
     });
 

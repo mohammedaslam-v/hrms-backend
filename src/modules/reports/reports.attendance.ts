@@ -216,6 +216,46 @@ export async function loadAttendanceDays(
   return byEmployee;
 }
 
+/**
+ * Which deduction, if any, one day is — the same reading the LOP report lists
+ * day by day, so the attendance summary's LOP columns add up to that report:
+ *
+ *   - a missed check-out the system auto-closed: a full day
+ *   - a check-in 25+ minutes late, charged as an unpaid half day: a half day
+ *   - a past working day with no login at all: a full day
+ *   - unpaid leave, marked by an admin or approved as a request: half or full
+ *
+ * An off day, a holiday, or a day still to come is never a deduction, whatever
+ * leave type a request spanning it carries.
+ */
+export function lopOf(day: AttendanceDay): 'half' | 'full' | null {
+  if (day.status === 'Weekly off' || day.status === 'Holiday' || day.status === 'Not in yet') return null;
+
+  const missedCheckout =
+    day.editNote?.includes('Missed check-out') ||
+    (day.status === 'Leave' && day.leaveType === 'Unpaid' && day.loginAt && !day.logoutAt && day.activeHours === 0);
+  if (missedCheckout) return 'full';
+
+  if (day.lateByMinutes >= 25 && day.loginAt && day.leaveType === 'Unpaid' && day.status === 'Half day') return 'half';
+
+  if (day.status === 'No login') return 'full';
+
+  if (day.leaveType === 'Unpaid') return day.status === 'Half day' ? 'half' : 'full';
+
+  return null;
+}
+
+/**
+ * How much paid leave one day drew from the balance: 1 for a full day, 0.5 for
+ * a half day, 0 otherwise. Unpaid never draws, so it is never counted here.
+ */
+export function paidLeaveOf(day: AttendanceDay): number {
+  if (!day.leaveType || day.leaveType === 'Unpaid') return 0;
+  if (day.status === 'Leave') return 1;
+  if (day.status === 'Half day') return 0.5;
+  return 0;
+}
+
 /** `10:00–19:00`, from the person's own schedule rather than a constant. */
 export const shiftLabel = (day: AttendanceDay): string =>
   `${day.shiftStart.slice(0, 5)}–${day.shiftEnd.slice(0, 5)}`;
