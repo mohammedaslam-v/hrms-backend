@@ -239,33 +239,35 @@ export function settleLeaveShortfall(days: AttendanceDay[], months: MonthSettlem
 }
 
 /**
- * Which deduction, if any, one day is — the same reading the LOP report lists
- * day by day, so the attendance summary's LOP columns add up to that report:
+ * Which deduction, if any, one day is — read exactly as the calendar paints
+ * its tiles, so the summary's LOP columns, the LOP report's list and the
+ * calendar legend always add up to the same figure:
  *
- *   - a missed check-out the system auto-closed: a full day
- *   - a check-in 25+ minutes late, charged as an unpaid half day: a half day
- *   - a past working day with no login at all: a full day
- *   - unpaid leave, marked by an admin or approved as a request: half or full
+ *   - a past working day with no login at all: a full day (the calendar's
+ *     'Not marked · LOP')
+ *   - an unpaid full day of leave: a full day
+ *   - an unpaid half day — a late check-in charged as one, or a half-day
+ *     unpaid request: a half day
  *
- * An off day, a holiday, or a day still to come is never a deduction, whatever
- * leave type a request spanning it carries.
+ * The status is the derived one, so the approved leave request decides what
+ * the day is, never a note on the attendance row. A missed check-out whose
+ * request was only ever widened to a half day is half a day here too, because
+ * that is what the payslip deducts. Anything else — an off day, a holiday, a
+ * day still to come, a worked day with a stale unpaid label — is not a
+ * deduction.
  */
 export function lopOf(day: AttendanceDay): 'half' | 'full' | null {
-  if (day.status === 'Weekly off' || day.status === 'Holiday' || day.status === 'Not in yet') return null;
-
-  const missedCheckout =
-    day.editNote?.includes('Missed check-out') ||
-    (day.status === 'Leave' && day.leaveType === 'Unpaid' && day.loginAt && !day.logoutAt && day.activeHours === 0);
-  if (missedCheckout) return 'full';
-
-  if (day.lateByMinutes >= 25 && day.loginAt && day.leaveType === 'Unpaid' && day.status === 'Half day') return 'half';
-
   if (day.status === 'No login') return 'full';
-
-  if (day.leaveType === 'Unpaid') return day.status === 'Half day' ? 'half' : 'full';
-
+  if (day.leaveType !== 'Unpaid') return null;
+  if (day.status === 'Leave') return 'full';
+  if (day.status === 'Half day') return 'half';
   return null;
 }
+
+/** The text a deduction is explained with, when the row itself does not say. */
+export const isMissedCheckout = (day: AttendanceDay): boolean =>
+  Boolean(day.editNote?.includes('Missed check-out')) ||
+  (day.status === 'Leave' && day.leaveType === 'Unpaid' && Boolean(day.loginAt) && !day.logoutAt && day.activeHours === 0);
 
 /**
  * How much paid leave one day drew from the balance: 1 for a full day, 0.5 for

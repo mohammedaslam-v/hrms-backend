@@ -29,6 +29,7 @@ import {
   datesBetween,
   istNow,
   loadAttendanceDays,
+  isMissedCheckout,
   lopOf,
   paidLeaveOf,
   settleLeaveShortfall,
@@ -1299,131 +1300,56 @@ export class ReportsService implements IReportsService {
         const key = `${e.id}|${d.date}`;
         const leaveReq = approvedUnpaidMap.get(key);
 
-        // 1. Auto-closed: Missed check-out (takes priority over generic LOP)
-        const isMissedCheckout =
-          d.editNote?.includes('Missed check-out') ||
-          (d.status === 'Leave' && d.leaveType === 'Unpaid' && d.loginAt && !d.logoutAt && d.activeHours === 0);
+        // What the day costs is read the way the calendar reads it — one rule,
+        // in lopOf. The branches below only choose the words that explain it.
+        const kind = lopOf(d);
+        if (!kind) continue;
 
-        if (isMissedCheckout) {
-          itemsMap.set(key, {
-            date: formatDisplayDate(d.date),
-            day: d.dayName,
-            _employeeId: e.id,
-            code: e.employee_code,
-            employee: e.full_name,
-            department: e.department || 'General',
-            manager: e.manager_name || '—',
-            lopCategory: 'Full-Day LOP',
-            lopDays: 1.0,
-            checkIn: timeLabel(d.loginAt),
-            checkOut: '—',
-            lateBy: d.lateByMinutes > 0 ? d.lateByMinutes : '—',
-            reason: 'Auto-closed: Missed check-out (LOP)',
-            _sort: d.date,
-          });
-          continue;
-        }
+        let reason: string;
+        let checkOut = timeLabel(d.logoutAt);
+        let lateBy: number | string = d.lateByMinutes > 0 ? d.lateByMinutes : '—';
 
-        // 2. Late check-in >= 25 min, charged as an unpaid half day. A late
-        //    punch the balance paid for (Earned, before 25 Nov 2026) or that
-        //    was never charged at all is not loss of pay, so it is not listed.
-        //    A full unpaid day with a late punch falls through to 4.
-        if (d.lateByMinutes >= 25 && d.loginAt && d.leaveType === 'Unpaid' && d.status === 'Half day') {
-          itemsMap.set(key, {
-            date: formatDisplayDate(d.date),
-            day: d.dayName,
-            _employeeId: e.id,
-            code: e.employee_code,
-            employee: e.full_name,
-            department: e.department || 'General',
-            manager: e.manager_name || '—',
-            lopCategory: 'Half-Day LOP',
-            lopDays: 0.5,
-            checkIn: timeLabel(d.loginAt),
-            checkOut: timeLabel(d.logoutAt),
-            lateBy: d.lateByMinutes,
-            reason:
-              d.editNote ||
-              leaveReq?.reason ||
-              `Late check-in by ${d.lateByMinutes}m (0.5 Unpaid LOP)`,
-            _sort: d.date,
-          });
-          continue;
-        }
-
-        // 3. No login activity (Absent on past working day)
-        if (d.status === 'No login') {
-          itemsMap.set(key, {
-            date: formatDisplayDate(d.date),
-            day: d.dayName,
-            _employeeId: e.id,
-            code: e.employee_code,
-            employee: e.full_name,
-            department: e.department || 'General',
-            manager: e.manager_name || '—',
-            lopCategory: 'Full-Day LOP',
-            lopDays: 1.0,
-            checkIn: '—',
-            checkOut: '—',
-            lateBy: '—',
-            reason: 'No login activity (Absent)',
-            _sort: d.date,
-          });
-          continue;
-        }
-
-        // 4. Admin marked or stored Unpaid leave (LOP)
-        if (d.leaveType === 'Unpaid') {
-          const isHalf = d.status === 'Half day';
-          const defaultReason = isHalf ? 'Marked by admin: Half-Day LOP' : 'Marked by admin: Full-Day LOP';
-          const reason =
-            d.editNote
-              ? d.editNote.startsWith('Marked') || d.editNote.startsWith('Auto') || d.editNote.startsWith('Leave balance')
-                ? d.editNote
-                : `Marked by admin: ${d.editNote}`
-              : leaveReq
-              ? leaveReq.reason || leaveReq.decisionNote || defaultReason
+        if (isMissedCheckout(d)) {
+          // Auto-closed: the check-out never came.
+          reason = 'Auto-closed: Missed check-out (LOP)';
+          checkOut = '—';
+        } else if (d.status === 'No login') {
+          reason = 'No login activity (Absent)';
+        } else if (kind === 'half' && d.lateByMinutes >= 25 && d.loginAt) {
+          // A check-in 25+ minutes late, charged as an unpaid half day.
+          lateBy = d.lateByMinutes;
+          reason = d.editNote || leaveReq?.reason || `Late check-in by ${d.lateByMinutes}m (0.5 Unpaid LOP)`;
+        } else {
+          // Admin-marked, the balance running out, or an approved unpaid request.
+          const defaultReason =
+            kind === 'half' ? 'Marked by admin: Half-Day LOP' : 'Marked by admin: Full-Day LOP';
+          reason = d.editNote
+            ? d.editNote.startsWith('Marked') || d.editNote.startsWith('Auto') || d.editNote.startsWith('Leave balance')
+              ? d.editNote
+              : `Marked by admin: ${d.editNote}`
+            : leaveReq
+              ? leaveReq.reason ||
+                leaveReq.decisionNote ||
+                (leaveReq.isHalfDay ? 'Approved Unpaid Leave (Half Day)' : 'Approved Unpaid Leave (Full Day)')
               : defaultReason;
-
-          itemsMap.set(key, {
-            date: formatDisplayDate(d.date),
-            day: d.dayName,
-            _employeeId: e.id,
-            code: e.employee_code,
-            employee: e.full_name,
-            department: e.department || 'General',
-            manager: e.manager_name || '—',
-            lopCategory: isHalf ? 'Half-Day LOP' : 'Full-Day LOP',
-            lopDays: isHalf ? 0.5 : 1.0,
-            checkIn: timeLabel(d.loginAt),
-            checkOut: timeLabel(d.logoutAt),
-            lateBy: d.lateByMinutes > 0 ? d.lateByMinutes : '—',
-            reason,
-            _sort: d.date,
-          });
-          continue;
         }
 
-        // 5. Approved Unpaid leave request not already matched
-        if (leaveReq) {
-          const isHalf = leaveReq.isHalfDay;
-          itemsMap.set(key, {
-            date: formatDisplayDate(d.date),
-            day: d.dayName,
-            _employeeId: e.id,
-            code: e.employee_code,
-            employee: e.full_name,
-            department: e.department || 'General',
-            manager: e.manager_name || '—',
-            lopCategory: isHalf ? 'Half-Day LOP' : 'Full-Day LOP',
-            lopDays: isHalf ? 0.5 : 1.0,
-            checkIn: timeLabel(d.loginAt),
-            checkOut: timeLabel(d.logoutAt),
-            lateBy: d.lateByMinutes > 0 ? d.lateByMinutes : '—',
-            reason: leaveReq.reason || leaveReq.decisionNote || (isHalf ? 'Approved Unpaid Leave (Half Day)' : 'Approved Unpaid Leave (Full Day)'),
-            _sort: d.date,
-          });
-        }
+        itemsMap.set(key, {
+          date: formatDisplayDate(d.date),
+          day: d.dayName,
+          _employeeId: e.id,
+          code: e.employee_code,
+          employee: e.full_name,
+          department: e.department || 'General',
+          manager: e.manager_name || '—',
+          lopCategory: kind === 'half' ? 'Half-Day LOP' : 'Full-Day LOP',
+          lopDays: kind === 'half' ? 0.5 : 1.0,
+          checkIn: timeLabel(d.loginAt),
+          checkOut,
+          lateBy,
+          reason,
+          _sort: d.date,
+        });
       }
     }
 
