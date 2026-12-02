@@ -213,7 +213,11 @@ export async function loadAttendanceDays(
             : 0,
         status,
         fromActivity: readAsObserved && countSlots(mask) > 0,
-        leaveType: record?.leaveType ?? (leave ? leave.leaveType : null),
+        // The approved request decides the leave type, as on the calendar
+        // (attendanceOf). The row's own label is a copy written beside the
+        // request and can be stale or differ from it; it is never read here.
+        leaveType:
+          (status === 'Leave' || status === 'Half day') && leave ? leave.leaveType : null,
         editNote: record?.editNote ?? null,
         source: record?.source ?? 'app',
         editedBy: record?.editedBy ?? null,

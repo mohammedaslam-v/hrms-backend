@@ -85,6 +85,8 @@ function createService(ledgerRows: { month: string; taken: number; unpaid: numbe
     findActivitySlotsFor: async () => new Map(),
     findHolidaysBetween: async () => new Map(),
     findApprovedLeavesBetween: async () => [
+      // The late Tuesday's half-day unpaid request, written at check-in.
+      leave('2026-10-06', 'Unpaid', true),
       leave('2026-10-07', 'Earned'),
       leave('2026-10-08', 'Unpaid'),
       leave('2026-10-10', 'Earned', true),

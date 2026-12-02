@@ -139,6 +139,8 @@ test('LOP report detects Half-Day LOP for late login >= 25 min without leave bal
         editNote: 'Late check-in by 35m (no leave balance) -> 0.5 Half-day Unpaid (LOP)',
       },
     ],
+    // The check-in wrote the half-day unpaid request beside the row.
+    approvedLeaves: [unpaidRequest(1, '2026-10-05', true)],
   });
 
   const report = await service.generateReport(
@@ -262,6 +264,32 @@ test('LOP report follows the request, as the calendar does: a missed check-out l
   assert.equal(report.rows[0].reason, 'Auto-closed: Missed check-out (LOP)');
 });
 
+test('LOP report reads the leave type from the request, as the calendar does: an unpaid row label under an earned half-day request is HD, not HDLOP', async () => {
+  const service = createMockLopService({
+    employees: [employee(1, 'BAM-001', 'Nilesh')],
+    punches: [
+      {
+        employeeId: 1,
+        date: '2026-10-05',
+        status: 'Half day',
+        loginAt: '14:48:00',
+        logoutAt: '21:02:00',
+        lateByMinutes: 288,
+        leaveType: 'Unpaid',
+        source: 'app',
+      },
+    ],
+    approvedLeaves: [{ ...unpaidRequest(1, '2026-10-05', true), leaveType: 'Earned' }],
+  });
+
+  const report = await service.generateReport(
+    { type: 'lop', period: 'range', from: '2026-10-05', to: '2026-10-05' },
+    1,
+  );
+
+  assert.equal(report.rows.length, 0);
+});
+
 test('LOP report ignores a stale unpaid label on a worked day whose request is gone', async () => {
   const service = createMockLopService({
     employees: [employee(1, 'BAM-001', 'Waived Worker')],
@@ -327,6 +355,7 @@ test('LOP report filters separately by Half-Day LOP and Full-Day LOP', async () 
       },
       // Employee 2 has no punch -> No login activity
     ],
+    approvedLeaves: [unpaidRequest(1, '2026-10-05', true)],
   });
 
   // All LOP
