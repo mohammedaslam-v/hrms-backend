@@ -297,6 +297,9 @@ export class AttendanceService implements IAttendanceService {
       this.policyService.getForDate(now.date),
       this.attendanceRepository.findByDate(subjectId, date),
     ]);
+    if (schedule.dateOfJoining && date < schedule.dateOfJoining) {
+      throw ApiError.badRequest('That date is before the employee joined.');
+    }
 
     let status: AttendanceStatus;
     let lateBy = 0;
@@ -957,6 +960,8 @@ export class AttendanceService implements IAttendanceService {
         shiftStart: schedule.shiftStart,
         lateGraceMinutes: policy.lateGraceMinutes,
         recheckInAt,
+        dateOfJoining: schedule.dateOfJoining ?? null,
+        dateOfLeaving: schedule.dateOfLeaving,
       });
     });
   }
@@ -1107,6 +1112,8 @@ export class AttendanceService implements IAttendanceService {
         // The grace window is company policy, read fresh from hrms_fy_config so
         // an HR change takes effect on the next punch rather than the next deploy.
         lateGraceMinutes: policy.lateGraceMinutes,
+        dateOfJoining: schedule.dateOfJoining ?? null,
+        dateOfLeaving: schedule.dateOfLeaving,
       },
     };
   }
@@ -1272,10 +1279,12 @@ export class AttendanceService implements IAttendanceService {
     const now = await this.attendanceRepository.now();
     const today = now.date;
 
-    const roster = await this.orgRepository.findRoster({
-      rootId: isAdmin ? null : viewerId,
-      includeLeavers: false,
-    });
+    const roster = (
+      await this.orgRepository.findRoster({
+        rootId: isAdmin ? null : viewerId,
+        includeLeavers: false,
+      })
+    ).filter((m) => !m.dateOfJoining || m.dateOfJoining <= today);
 
     const ids = roster.map((m) => m.id);
     const [punches, context] = await Promise.all([
@@ -1421,6 +1430,9 @@ export class AttendanceService implements IAttendanceService {
     for (const member of roster) {
       const empLeaves = leaveMap.get(member.id) ?? [];
       for (const d of dates) {
+        if (member.dateOfJoining && d < member.dateOfJoining) continue;
+        if (member.dateOfLeaving && d > member.dateOfLeaving) continue;
+
         const holidayName = holidays.get(d) ?? null;
         const matchingLeave = empLeaves.find((l) => d >= l.fromDate && d <= l.toDate);
         const leaveCtx = matchingLeave ? { type: matchingLeave.leaveType, isHalfDay: matchingLeave.isHalfDay } : null;
@@ -1542,6 +1554,9 @@ export class AttendanceService implements IAttendanceService {
       let activeDaysCount = 0;
 
       for (const d of dates) {
+        if (member.dateOfJoining && d < member.dateOfJoining) continue;
+        if (member.dateOfLeaving && d > member.dateOfLeaving) continue;
+
         const holidayName = holidays.get(d) ?? null;
         const matchingLeave = empLeaves.find((l) => d >= l.fromDate && d <= l.toDate);
         const leaveCtx = matchingLeave ? { type: matchingLeave.leaveType, isHalfDay: matchingLeave.isHalfDay } : null;

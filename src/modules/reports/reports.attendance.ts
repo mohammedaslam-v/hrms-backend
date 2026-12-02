@@ -129,8 +129,9 @@ export async function loadAttendanceDays(
     const days = new Map<string, AttendanceDay>();
 
     for (const date of dates) {
-      // Someone who has left has no attendance after their last day, rather
-      // than a run of absences.
+      // Someone who had not joined yet or has already left has no attendance
+      // outside their employment window, rather than a run of absences.
+      if (schedule?.dateOfJoining && date < schedule.dateOfJoining) continue;
       if (schedule?.dateOfLeaving && date > schedule.dateOfLeaving) continue;
 
       // A row in hrms_attendance is not necessarily a punch: the calendar

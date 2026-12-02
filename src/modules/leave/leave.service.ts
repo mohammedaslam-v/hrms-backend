@@ -293,14 +293,7 @@ export class LeaveService implements ILeaveService {
 
 
   async getOnLeaveToday(): Promise<OnLeaveEmployee[]> {
-    const today = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Asia/Kolkata',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(new Date());
-
-    return this.leaveRepository.findOnLeaveToday(today);
+    return this.leaveRepository.findOnLeaveToday(istToday());
   }
 
   async getApprovals(managerId: number): Promise<ApprovalsView> {
@@ -311,7 +304,7 @@ export class LeaveService implements ILeaveService {
     const team = await this.orgRepository.findReportingTree(managerId);
     const teamIds = team.map((t) => t.id);
 
-    const today = new Date().toISOString().slice(0, 10);
+    const today = istToday();
     const year = await this.leaveRepository.findLeaveYearForDate(today);
     if (!year) {
       throw new ApiError(503, 'Leave policy is not configured for the current leave year.');
@@ -1104,7 +1097,7 @@ export class LeaveService implements ILeaveService {
    * earlier one, as salary does for a month in last year's ledger.
    */
   private async resolve(employeeId: number, onDate?: string): Promise<Resolved> {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = istToday();
 
     const [context, year] = await Promise.all([
       this.leaveRepository.findLeaveContext(employeeId),
@@ -1175,6 +1168,19 @@ export class LeaveService implements ILeaveService {
         unpaidDays: 0,
         canSubmit: false,
         message: 'Pick a start date and an end date that follows it.',
+      };
+    }
+
+    if (context.dateOfJoining && fromDate < context.dateOfJoining) {
+      return {
+        days: 0,
+        skippedDays: 0,
+        balanceNow: ledger.balance,
+        balanceAfter: ledger.balance,
+        paidDays: 0,
+        unpaidDays: 0,
+        canSubmit: false,
+        message: 'You cannot apply for dates before your joining date.',
       };
     }
 
@@ -1356,3 +1362,11 @@ const dayName = (date: string): string => {
   const [y, m, d] = date.split('-').map(Number);
   return DAY_NAMES[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
 };
+
+const istToday = (): string =>
+  new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());

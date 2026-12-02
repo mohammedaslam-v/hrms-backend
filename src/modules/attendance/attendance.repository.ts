@@ -22,6 +22,7 @@ interface ScheduleRow extends RowDataPacket {
   shift_start: string;
   shift_end: string;
   weekly_off: string | null;
+  date_of_joining: string | null;
   date_of_leaving: string | null;
   /** Selected by findSchedule only. */
   department?: string | null;
@@ -122,7 +123,7 @@ export class AttendanceRepository implements IAttendanceRepository {
 
   async findSchedule(employeeId: number): Promise<WorkSchedule | null> {
     const [rows] = await this.pool.execute<ScheduleRow[]>(
-      `SELECT e.shift_start, e.shift_end, e.weekly_off, e.date_of_leaving, e.department,
+      `SELECT e.shift_start, e.shift_end, e.weekly_off, e.date_of_joining, e.date_of_leaving, e.department,
               COALESCE(a.role, e.designation) AS portal_role, e.work_mode, e.home_lat, e.home_lng, e.home_location_enabled,
               -- Only while an admin has it switched on; off means "not a place".
               IF(e.second_location_enabled = 1, e.second_lat, NULL) AS second_lat,
@@ -139,6 +140,7 @@ export class AttendanceRepository implements IAttendanceRepository {
       shiftEnd: row.shift_end.slice(0, 5),
       // MariaDB returns a SET column as a comma-separated string.
       weeklyOff: row.weekly_off ? row.weekly_off.split(',').filter(Boolean) : [],
+      dateOfJoining: row.date_of_joining,
       dateOfLeaving: row.date_of_leaving,
       department: row.department ?? null,
       portalRole: row.portal_role,
@@ -198,7 +200,7 @@ export class AttendanceRepository implements IAttendanceRepository {
     if (employeeIds.length === 0) return byId;
 
     const [rows] = await this.pool.query<(ScheduleRow & { id: number })[]>(
-      `SELECT e.id, e.shift_start, e.shift_end, e.weekly_off, e.date_of_leaving,
+      `SELECT e.id, e.shift_start, e.shift_end, e.weekly_off, e.date_of_joining, e.date_of_leaving,
               a.role AS portal_role, e.work_mode, e.home_lat, e.home_lng, e.home_location_enabled,
               -- Only while an admin has it switched on; off means "not a place".
               IF(e.second_location_enabled = 1, e.second_lat, NULL) AS second_lat,
@@ -213,6 +215,7 @@ export class AttendanceRepository implements IAttendanceRepository {
         shiftStart: row.shift_start.slice(0, 5),
         shiftEnd: row.shift_end.slice(0, 5),
         weeklyOff: row.weekly_off ? row.weekly_off.split(',').filter(Boolean) : [],
+        dateOfJoining: row.date_of_joining,
         dateOfLeaving: row.date_of_leaving,
         portalRole: row.portal_role,
         workMode: row.work_mode,

@@ -475,6 +475,7 @@ export class ProfileService implements IProfileService {
       }
     }
 
+    let targetLeaveBalance: number | undefined;
     if (access !== "admin") {
       delete dto.employeeCode;
       delete dto.fullName;
@@ -532,17 +533,25 @@ export class ProfileService implements IProfileService {
         throw ApiError.badRequest("An employee cannot be their own reporting manager.");
       }
       if (dto.leaveBalance !== undefined && dto.leaveBalance !== null) {
-        const targetBalance = Number(dto.leaveBalance);
-        if (isNaN(targetBalance) || targetBalance < 0) {
+        const parsed = Number(dto.leaveBalance);
+        if (isNaN(parsed) || parsed < 0) {
           throw ApiError.badRequest("Leave balance must be a non-negative number.");
         }
-        const currentBalance = await this.leaveBalanceOf(subjectId);
-        const diff = targetBalance - currentBalance;
-        (dto as any).leaveBalanceDiff = diff;
+        targetLeaveBalance = parsed;
+        delete dto.leaveBalance;
       }
     }
 
     await this.profileRepository.updatePersonalDetails(subjectId, dto);
+    if (targetLeaveBalance !== undefined) {
+      // Compute the diff after date_of_joining / date_of_leaving changes are saved
+      // so leave credits are anchored to the updated joining month.
+      const currentBalance = await this.leaveBalanceOf(subjectId);
+      const diff = targetLeaveBalance - currentBalance;
+      if (Math.abs(diff) >= 0.05) {
+        await this.profileRepository.updatePersonalDetails(subjectId, { leaveBalanceDiff: diff } as any);
+      }
+    }
     if (home !== undefined) {
       await this.profileRepository.saveLocation(subjectId, "home", home, viewerId);
     }

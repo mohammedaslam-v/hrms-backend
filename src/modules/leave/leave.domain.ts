@@ -331,7 +331,8 @@ export function daysByMonth(
  * theirs in full.
  */
 export function computeLedger(input: LedgerInput): LeaveLedger {
-  const joinMonth = monthKeyOf(input.dateOfJoining);
+  const joinDate = (input.dateOfJoining ?? '').trim();
+  const joinMonth = joinDate ? monthKeyOf(joinDate) : monthKeyOf(input.yearStart);
   const leaveMonth = input.dateOfLeaving ? monthKeyOf(input.dateOfLeaving) : null;
 
   const approved = input.requests.filter((r) => r.status === 'Approved');

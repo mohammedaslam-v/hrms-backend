@@ -50,7 +50,8 @@ export type AttendanceStatus =
   | 'Leave'
   | 'Weekly off'
   | 'Holiday'
-  | 'Not in yet';
+  | 'Not in yet'
+  | 'Not joined';
 
 /** A day's punch pair. `logoutAt` is null while the person is still checked in. */
 export interface Punch {
@@ -121,6 +122,9 @@ export interface DayFacts {
   lateGraceMinutes: number;
   lateHalfDayMinutes?: number;
   recheckInAt?: string | null;
+  /** Employment window: days outside [dateOfJoining, dateOfLeaving] are 'Not joined'. */
+  dateOfJoining?: string | null;
+  dateOfLeaving?: string | null;
 }
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
@@ -526,6 +530,9 @@ export function seenBetween(mask: SlotMask): { first: string | null; last: strin
  * has not finished cannot be an absence — that is what 'Not in yet' is for.
  */
 export function resolveDayStatus(facts: DayFacts): AttendanceStatus {
+  if (facts.dateOfJoining && facts.date < facts.dateOfJoining) return 'Not joined';
+  if (facts.dateOfLeaving && facts.date > facts.dateOfLeaving) return 'Not joined';
+
   if (facts.holidayName) return 'Holiday';
 
   // A punch on a weekly off still records its hours — see attendanceOf() — but

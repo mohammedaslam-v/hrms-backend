@@ -38,6 +38,7 @@ export interface WorkSchedule {
   shiftStart: string;
   shiftEnd: string;
   weeklyOff: string[];
+  dateOfJoining?: string | null;
   dateOfLeaving: string | null;
   /** `hrms_employees.department`. Decides whether the productivity rule applies. */
   department?: string | null;
