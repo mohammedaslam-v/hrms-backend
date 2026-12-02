@@ -96,7 +96,7 @@ function createService(ledgerRows: { month: string; taken: number; unpaid: numbe
   } as never;
 
   const leaveService = {
-    ledgerRowsThrough: async () => ledgerRows,
+    ledgerRowsForMany: async (ids: number[]) => new Map(ids.map((id) => [id, ledgerRows])),
   } as never;
 
   return new ReportsService(

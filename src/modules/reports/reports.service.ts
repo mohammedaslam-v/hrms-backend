@@ -363,19 +363,22 @@ export class ReportsService implements IReportsService {
       from,
       to,
       now.date,
-      await this.lateGrace(to),
+      // Today's grace, as the calendar reads it, not the period's.
+      await this.lateGrace(now.date),
       now.time,
     );
   }
 
   /**
-   * Attendance with the leave ledger applied: a paid leave day the balance
-   * could not cover is read as unpaid, exactly as the calendar and the payslip
-   * read it. The deduction reports go through here so the two LOP columns of
-   * the summary and the LOP report's list agree with both.
+   * Each person's days as their attendance calendar shows them, for a whole
+   * report in a handful of reads.
    *
-   * One ledger per person. Done in batches so a company-wide month does not
-   * open a few hundred connections at once.
+   * The deduction reports — the attendance summary and the LOP report — must
+   * say what the calendar says, or HR finds the person they differ on. Both
+   * now resolve a day with the same domain rules on the same inputs
+   * (loadAttendanceDays reads slots and punches the way getDays does), and
+   * the same balance shortfall is laid on top from one bulk ledger, so a
+   * company-wide month costs the database about what one calendar costs.
    */
   private async settledAttendanceFor(
     employees: { id: number }[],
@@ -385,20 +388,22 @@ export class ReportsService implements IReportsService {
     const facts = await this.attendanceFor(employees, from, to);
     if (!this.leaveService) return facts;
 
-    const batch = 20;
-    for (let i = 0; i < employees.length; i += batch) {
-      await Promise.all(
-        employees.slice(i, i + batch).map(async (e) => {
-          const days = facts.get(e.id);
-          if (!days || days.size === 0) return;
-          // No ledger (no leave policy for the year, no profile) means no
-          // shortfall to show, not a failed report.
-          const months = await this.leaveService!.ledgerRowsThrough(e.id, from, to).catch(() => []);
-          if (months.length === 0) return;
-          const settled = settleLeaveShortfall([...days.values()], months);
-          facts.set(e.id, new Map(settled.map((d) => [d.date, d])));
-        }),
-      );
+    // No ledger (no leave policy for the year) means no shortfall to show,
+    // not a failed report.
+    const ledgers = await this.leaveService
+      .ledgerRowsForMany(
+        employees.map((e) => e.id),
+        from,
+        to,
+      )
+      .catch(() => new Map<number, never[]>());
+
+    for (const e of employees) {
+      const days = facts.get(e.id);
+      const months = ledgers.get(e.id);
+      if (!days || days.size === 0 || !months || months.length === 0) continue;
+      const settled = settleLeaveShortfall([...days.values()], months);
+      facts.set(e.id, new Map(settled.map((d) => [d.date, d])));
     }
     return facts;
   }

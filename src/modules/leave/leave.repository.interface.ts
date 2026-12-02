@@ -28,6 +28,9 @@ export interface ILeaveRepository {
 
   findLeaveContext(employeeId: number): Promise<LeaveContext | null>;
 
+  /** The same, for a whole report's worth of people in one read. */
+  findLeaveContexts(employeeIds: number[]): Promise<Map<number, LeaveContext>>;
+
   /**
    * Dates an admin set by hand to anything but 'Weekly off' (the attendance
    * rule isMarkedWorking). On a usual weekly off such a row makes it a
@@ -44,6 +47,9 @@ export interface ILeaveRepository {
 
   /** Signed sum of encashment / lapse / correction entries for the year. */
   sumAdjustments(employeeId: number, leaveYear: number): Promise<number>;
+
+  /** The same, per person, for many people in one read. Missing = 0. */
+  sumAdjustmentsFor(employeeIds: number[], leaveYear: number): Promise<Map<number, number>>;
 
   /** A pending or approved request touching the same dates blocks a new one. */
   /** Checks for overlap with other pending or approved requests of the employee, excluding the given request. */

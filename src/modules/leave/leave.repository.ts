@@ -156,6 +156,40 @@ export class LeaveRepository implements ILeaveRepository {
     };
   }
 
+  async findLeaveContexts(employeeIds: number[]): Promise<Map<number, LeaveContext>> {
+    const out = new Map<number, LeaveContext>();
+    if (employeeIds.length === 0) return out;
+    const [rows] = await this.pool.query<ContextRow[]>(
+      `SELECT id, opening_leave, date_of_joining, date_of_leaving, weekly_off
+         FROM hrms_employees WHERE id IN (${employeeIds.map(() => '?').join(',')})`,
+      employeeIds,
+    );
+    for (const row of rows) {
+      out.set(row.id, {
+        employeeId: row.id,
+        openingLeave: Number(row.opening_leave),
+        dateOfJoining: row.date_of_joining,
+        dateOfLeaving: row.date_of_leaving,
+        weeklyOff: row.weekly_off ? row.weekly_off.split(',').filter(Boolean) : [],
+      });
+    }
+    return out;
+  }
+
+  async sumAdjustmentsFor(employeeIds: number[], leaveYear: number): Promise<Map<number, number>> {
+    const out = new Map<number, number>();
+    if (employeeIds.length === 0) return out;
+    const [rows] = await this.pool.query<(SumRow & { employee_id: number })[]>(
+      `SELECT employee_id, SUM(days) AS total
+         FROM hrms_leave_adjustments
+        WHERE fy = ? AND employee_id IN (${employeeIds.map(() => '?').join(',')})
+        GROUP BY employee_id`,
+      [String(leaveYear), ...employeeIds],
+    );
+    for (const row of rows) out.set(row.employee_id, Number(row.total ?? 0));
+    return out;
+  }
+
   async findRequestsInYear(
     employeeId: number,
     yearStart: string,

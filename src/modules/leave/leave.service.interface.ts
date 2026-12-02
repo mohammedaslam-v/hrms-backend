@@ -74,6 +74,13 @@ export interface ILeaveService {
    */
   ledgerRowsThrough(employeeId: number, from: string, to: string): Promise<LedgerRow[]>;
 
+  /**
+   * ledgerRowsThrough for many people at once, from four reads instead of
+   * six per person. The reports use it, so a company-wide month costs the
+   * database what one calendar costs. A person with no profile is left out.
+   */
+  ledgerRowsForMany(employeeIds: number[], from: string, to: string): Promise<Map<number, LedgerRow[]>>;
+
   // ---------------------------------------------------------------- approvals
 
   /** Pending queue, team balances and the request log, scoped to the manager's tree. */

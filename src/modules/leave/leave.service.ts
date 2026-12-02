@@ -1090,6 +1090,58 @@ export class LeaveService implements ILeaveService {
     return ledger.rows.filter((r) => r.month >= fromMonth && r.month <= wanted);
   }
 
+  async ledgerRowsForMany(employeeIds: number[], from: string, to: string): Promise<Map<number, LedgerRow[]>> {
+    const out = new Map<number, LedgerRow[]>();
+    if (employeeIds.length === 0) return out;
+
+    // The same leave year resolve() picks for a single person asked `to`.
+    const year = await this.leaveRepository.findLeaveYearForDate(to);
+    if (!year) return out;
+
+    const [contexts, holidays, requests, adjustments] = await Promise.all([
+      this.leaveRepository.findLeaveContexts(employeeIds),
+      this.leaveRepository.findHolidays(year.startDate, year.endDate),
+      this.leaveRepository.findRequestsForEmployees(employeeIds, year.startDate, year.endDate),
+      this.leaveRepository.sumAdjustmentsFor(employeeIds, year.leaveYear),
+    ]);
+
+    const requestsBy = new Map<number, StoredLeaveRequest[]>();
+    for (const r of requests) {
+      const list = requestsBy.get(r.employeeId) ?? [];
+      list.push(r);
+      requestsBy.set(r.employeeId, list);
+    }
+
+    const today = istToday();
+    const holidaySet = new Set(holidays.map((h) => h.date));
+    const uptoMonth = today > year.endDate ? monthKeyOf(year.endDate) : monthKeyOf(today);
+    const yearEnd = monthKeyOf(year.endDate);
+    const wanted = monthKeyOf(to) > yearEnd ? yearEnd : monthKeyOf(to);
+    const upto = wanted > uptoMonth ? wanted : uptoMonth;
+    const fromMonth = monthKeyOf(from);
+
+    for (const id of employeeIds) {
+      const context = contexts.get(id);
+      if (!context) continue;
+      // Exactly the input resolve() builds, walked as far as ledgerRowsThrough walks.
+      const ledger = computeLedger({
+        openingLeave: context.openingLeave,
+        carryCap: year.carryCap,
+        weeklyOff: context.weeklyOff,
+        holidays: holidaySet,
+        dateOfJoining: context.dateOfJoining,
+        dateOfLeaving: context.dateOfLeaving,
+        yearStart: year.startDate,
+        leavePerMonth: year.leavePerMonth,
+        uptoMonth: upto,
+        requests: requestsBy.get(id) ?? [],
+        adjustments: adjustments.get(id) ?? 0,
+      });
+      out.set(id, ledger.rows.filter((r) => r.month >= fromMonth && r.month <= wanted));
+    }
+    return out;
+  }
+
   // ---------------------------------------------------------------- internals
 
   /**

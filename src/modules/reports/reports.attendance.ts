@@ -3,14 +3,18 @@ import { isActivityMeasured } from '../attendance/attendance.config';
 import {
   activeHours,
   activeHoursFromSlots,
+  addDays,
   applyBalanceShortfall,
   BALANCE_SHORTFALL_NOTE,
   countSlots,
   dayNameOf,
+  EMPTY_SLOTS,
   isMarkedOff,
   isMarkedWorking,
   isWeeklyOff,
+  readDayAsObserved,
   resolveDayStatus,
+  slotsForShiftDay,
   type AttendanceStatus,
   type MonthSettlement,
   type SlotMask,
@@ -106,7 +110,9 @@ export async function loadAttendanceDays(
   const [schedules, punches, slots, holidays, leaves] = await Promise.all([
     attendance.findSchedulesFor(employeeIds),
     attendance.findRangeFor(employeeIds, from, to),
-    attendance.findActivitySlotsFor(employeeIds, from, to),
+    // One calendar day past the end, as the calendar reads them: a night
+    // shift starting on the last day finishes on the day after it.
+    attendance.findActivitySlotsFor(employeeIds, from, addDays(to, 1)),
     attendance.findHolidaysBetween(from, to),
     attendance.findApprovedLeavesBetween(employeeIds, from, to),
   ]);
@@ -142,19 +148,20 @@ export async function loadAttendanceDays(
       // with a login time counts as somebody having turned up.
       const record = punchBy.get(`${employeeId}|${date}`) ?? null;
       const punch = punchOf(record);
-      // Slots only when slots were actually recorded.
-      //
-      // resolveDayStatus treats a non-null mask as the authority and ignores
-      // the punch, which is right on My Page where an empty mask genuinely
-      // means "the portals saw nothing". Here it would be wrong: nothing
-      // writes hrms_activity_day in production yet — the Laravel middleware is
-      // registered but attached to no route — so every activity-measured role,
-      // which is all of them, would report 'Not in yet' however early they
-      // punched in. Passing null falls through to the punch, the only real
-      // signal available. The day a mask exists, it wins again.
-      const recorded = measured ? slotsForEmployee?.get(date) : undefined;
-      const mask: SlotMask | null =
-        recorded != null && countSlots(recorded) > 0 ? recorded : null;
+
+      // Read by the method that recorded the day — the calendar's rule, from
+      // the domain, applied to the same folded slots the calendar folds. An
+      // observed person with a punch and no slots is read from the punch; one
+      // with neither is read from the (empty) slots, which is an absence.
+      const mask: SlotMask = measured
+        ? slotsForShiftDay(
+            slotsForEmployee?.get(date) ?? EMPTY_SLOTS,
+            slotsForEmployee?.get(addDays(date, 1)) ?? EMPTY_SLOTS,
+            shiftStart,
+            shiftEnd,
+          )
+        : EMPTY_SLOTS;
+      const readAsObserved = readDayAsObserved(measured, mask, Boolean(punch), record?.source === 'manual');
 
       const leave = leaves.find(
         (l) => l.employeeId === employeeId && date >= l.fromDate && date <= l.toDate,
@@ -168,8 +175,9 @@ export async function loadAttendanceDays(
         markedWorking: isMarkedWorking(record),
         holidayName: holidays.get(date) ?? null,
         leave: leave ? { type: leave.leaveType, isHalfDay: leave.isHalfDay } : null,
-        punch,
-        slots: mask,
+        punch: readAsObserved ? null : punch,
+        // Undefined, not null, for a day read as a punch — see getDays().
+        slots: readAsObserved ? mask : undefined,
         shiftStart,
         lateGraceMinutes,
       });
@@ -184,12 +192,11 @@ export async function loadAttendanceDays(
       // Hours follow whichever source the person is measured by. A punch still
       // supplies the login and logout times either way — somebody on activity
       // who also pressed check in has both.
-      const hours =
-        mask != null && countSlots(mask) > 0
-          ? activeHoursFromSlots(mask)
-          : punch
-            ? activeHours({ loginAt: punch.loginAt, logoutAt: punch.logoutAt })
-            : 0;
+      const hours = readAsObserved
+        ? activeHoursFromSlots(mask)
+        : punch
+          ? activeHours({ loginAt: punch.loginAt, logoutAt: punch.logoutAt })
+          : 0;
 
       days.set(date, {
         employeeId,
@@ -205,7 +212,7 @@ export async function loadAttendanceDays(
             ? Math.max(0, lateOf(punch, shiftStart))
             : 0,
         status,
-        fromActivity: mask != null && countSlots(mask) > 0,
+        fromActivity: readAsObserved && countSlots(mask) > 0,
         leaveType: record?.leaveType ?? (leave ? leave.leaveType : null),
         editNote: record?.editNote ?? null,
         source: record?.source ?? 'app',
