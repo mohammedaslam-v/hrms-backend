@@ -95,8 +95,11 @@ export class ReportsRepository implements IReportsRepository {
         FROM hrms_employees e
         LEFT JOIN hrms_employees m ON m.id = e.manager_id
        WHERE e.deleted_at IS NULL
-         AND (e.date_of_leaving IS NULL OR e.date_of_leaving >= CURRENT_DATE())
+         AND (e.date_of_leaving IS NULL OR e.date_of_leaving > CURRENT_DATE())
     `;
+    // Same rule as the org roster (org.repository stillHere): an exit dated
+    // today or earlier is already an exit, so "All active employees" agrees
+    // with the dashboard headcount and the team directory on the same day.
 
     if (hasStatus) {
       sql += " AND (e.status IS NULL OR LOWER(e.status) = 'active')";
