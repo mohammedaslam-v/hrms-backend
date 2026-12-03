@@ -24,9 +24,17 @@ interface RosterRow extends TreeRow {
   employment_type: 'Employee' | 'Probation' | 'Contractor' | null;
 }
 
+/**
+ * Who still counts as on the payroll. `date_of_leaving` is what the exit form
+ * writes, and the day HR records is the day the person is gone: the exit flow
+ * already revokes their sessions when that day is today or earlier, so the
+ * roster must drop them on the same day. The directory's Active filter and
+ * the reports' active-employee list apply this same rule — a different
+ * comparison in any one of them shows a different headcount.
+ */
 const stillHere = (includeLeavers: boolean, hasDeleted: boolean): string => {
   const notDeleted = hasDeleted ? 'e.deleted_at IS NULL' : '1 = 1';
-  const leavingClause = includeLeavers ? '1 = 1' : '(e.date_of_leaving IS NULL OR e.date_of_leaving >= CURDATE())';
+  const leavingClause = includeLeavers ? '1 = 1' : '(e.date_of_leaving IS NULL OR e.date_of_leaving > CURDATE())';
   return `${notDeleted} AND ${leavingClause}`;
 };
 

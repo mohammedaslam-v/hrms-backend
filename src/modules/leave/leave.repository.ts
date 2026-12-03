@@ -156,6 +156,40 @@ export class LeaveRepository implements ILeaveRepository {
     };
   }
 
+  async findLeaveContexts(employeeIds: number[]): Promise<Map<number, LeaveContext>> {
+    const out = new Map<number, LeaveContext>();
+    if (employeeIds.length === 0) return out;
+    const [rows] = await this.pool.query<ContextRow[]>(
+      `SELECT id, opening_leave, date_of_joining, date_of_leaving, weekly_off
+         FROM hrms_employees WHERE id IN (${employeeIds.map(() => '?').join(',')})`,
+      employeeIds,
+    );
+    for (const row of rows) {
+      out.set(row.id, {
+        employeeId: row.id,
+        openingLeave: Number(row.opening_leave),
+        dateOfJoining: row.date_of_joining,
+        dateOfLeaving: row.date_of_leaving,
+        weeklyOff: row.weekly_off ? row.weekly_off.split(',').filter(Boolean) : [],
+      });
+    }
+    return out;
+  }
+
+  async sumAdjustmentsFor(employeeIds: number[], leaveYear: number): Promise<Map<number, number>> {
+    const out = new Map<number, number>();
+    if (employeeIds.length === 0) return out;
+    const [rows] = await this.pool.query<(SumRow & { employee_id: number })[]>(
+      `SELECT employee_id, SUM(days) AS total
+         FROM hrms_leave_adjustments
+        WHERE fy = ? AND employee_id IN (${employeeIds.map(() => '?').join(',')})
+        GROUP BY employee_id`,
+      [String(leaveYear), ...employeeIds],
+    );
+    for (const row of rows) out.set(row.employee_id, Number(row.total ?? 0));
+    return out;
+  }
+
   async findRequestsInYear(
     employeeId: number,
     yearStart: string,
@@ -458,12 +492,13 @@ export class LeaveRepository implements ILeaveRepository {
     //     (isMarkedWorking), so it is removed. The day then derives from
     //     weekly off / holiday / absence as if the leave had never been.
     //
-    //  2. a punched half day that was labelled with the leave's type. The
-    //     punch is real and stays; only the leave label comes off. Status is
-    //     derived on read, so nothing else needs rewriting.
-    //
-    // A punched 'Leave' row is never touched: that shape is the attendance
-    // module's own auto-closed missed check-out, not something a request wrote.
+    //  2. a punched row that was labelled with the leave's type: a late half
+    //     day, a missed check-out the system auto-closed as unpaid, a day the
+    //     productivity rule marked unpaid. Each of those also wrote the request
+    //     being deleted, so the label is a copy of it. The punch is real and
+    //     stays; only the label comes off. Status is derived on read, so
+    //     nothing else needs rewriting. Left behind, the label would make the
+    //     reports count a loss of pay the calendar and salary no longer see.
     const [markers] = await this.pool.query<RowDataPacket[]>(
       `SELECT * FROM hrms_attendance
         WHERE employee_id = ?
@@ -490,7 +525,7 @@ export class LeaveRepository implements ILeaveRepository {
       `SELECT * FROM hrms_attendance
         WHERE employee_id = ?
           AND att_date BETWEEN ? AND ?
-          AND status = 'Half day'
+          AND status IN ('Leave', 'Half day')
           AND login_at IS NOT NULL
           AND leave_type IS NOT NULL`,
       [employeeId, fromDate, toDate],

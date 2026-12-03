@@ -3,13 +3,20 @@ import { isActivityMeasured } from '../attendance/attendance.config';
 import {
   activeHours,
   activeHoursFromSlots,
+  addDays,
+  applyBalanceShortfall,
+  BALANCE_SHORTFALL_NOTE,
   countSlots,
   dayNameOf,
+  EMPTY_SLOTS,
   isMarkedOff,
   isMarkedWorking,
   isWeeklyOff,
+  readDayAsObserved,
   resolveDayStatus,
+  slotsForShiftDay,
   type AttendanceStatus,
+  type MonthSettlement,
   type SlotMask,
   punchOf,
   lateOf,
@@ -103,7 +110,9 @@ export async function loadAttendanceDays(
   const [schedules, punches, slots, holidays, leaves] = await Promise.all([
     attendance.findSchedulesFor(employeeIds),
     attendance.findRangeFor(employeeIds, from, to),
-    attendance.findActivitySlotsFor(employeeIds, from, to),
+    // One calendar day past the end, as the calendar reads them: a night
+    // shift starting on the last day finishes on the day after it.
+    attendance.findActivitySlotsFor(employeeIds, from, addDays(to, 1)),
     attendance.findHolidaysBetween(from, to),
     attendance.findApprovedLeavesBetween(employeeIds, from, to),
   ]);
@@ -129,8 +138,9 @@ export async function loadAttendanceDays(
     const days = new Map<string, AttendanceDay>();
 
     for (const date of dates) {
-      // Someone who has left has no attendance after their last day, rather
-      // than a run of absences.
+      // Someone who had not joined yet or has already left has no attendance
+      // outside their employment window, rather than a run of absences.
+      if (schedule?.dateOfJoining && date < schedule.dateOfJoining) continue;
       if (schedule?.dateOfLeaving && date > schedule.dateOfLeaving) continue;
 
       // A row in hrms_attendance is not necessarily a punch: the calendar
@@ -138,19 +148,20 @@ export async function loadAttendanceDays(
       // with a login time counts as somebody having turned up.
       const record = punchBy.get(`${employeeId}|${date}`) ?? null;
       const punch = punchOf(record);
-      // Slots only when slots were actually recorded.
-      //
-      // resolveDayStatus treats a non-null mask as the authority and ignores
-      // the punch, which is right on My Page where an empty mask genuinely
-      // means "the portals saw nothing". Here it would be wrong: nothing
-      // writes hrms_activity_day in production yet — the Laravel middleware is
-      // registered but attached to no route — so every activity-measured role,
-      // which is all of them, would report 'Not in yet' however early they
-      // punched in. Passing null falls through to the punch, the only real
-      // signal available. The day a mask exists, it wins again.
-      const recorded = measured ? slotsForEmployee?.get(date) : undefined;
-      const mask: SlotMask | null =
-        recorded != null && countSlots(recorded) > 0 ? recorded : null;
+
+      // Read by the method that recorded the day — the calendar's rule, from
+      // the domain, applied to the same folded slots the calendar folds. An
+      // observed person with a punch and no slots is read from the punch; one
+      // with neither is read from the (empty) slots, which is an absence.
+      const mask: SlotMask = measured
+        ? slotsForShiftDay(
+            slotsForEmployee?.get(date) ?? EMPTY_SLOTS,
+            slotsForEmployee?.get(addDays(date, 1)) ?? EMPTY_SLOTS,
+            shiftStart,
+            shiftEnd,
+          )
+        : EMPTY_SLOTS;
+      const readAsObserved = readDayAsObserved(measured, mask, Boolean(punch), record?.source === 'manual');
 
       const leave = leaves.find(
         (l) => l.employeeId === employeeId && date >= l.fromDate && date <= l.toDate,
@@ -164,8 +175,9 @@ export async function loadAttendanceDays(
         markedWorking: isMarkedWorking(record),
         holidayName: holidays.get(date) ?? null,
         leave: leave ? { type: leave.leaveType, isHalfDay: leave.isHalfDay } : null,
-        punch,
-        slots: mask,
+        punch: readAsObserved ? null : punch,
+        // Undefined, not null, for a day read as a punch — see getDays().
+        slots: readAsObserved ? mask : undefined,
         shiftStart,
         lateGraceMinutes,
       });
@@ -180,12 +192,11 @@ export async function loadAttendanceDays(
       // Hours follow whichever source the person is measured by. A punch still
       // supplies the login and logout times either way — somebody on activity
       // who also pressed check in has both.
-      const hours =
-        mask != null && countSlots(mask) > 0
-          ? activeHoursFromSlots(mask)
-          : punch
-            ? activeHours({ loginAt: punch.loginAt, logoutAt: punch.logoutAt })
-            : 0;
+      const hours = readAsObserved
+        ? activeHoursFromSlots(mask)
+        : punch
+          ? activeHours({ loginAt: punch.loginAt, logoutAt: punch.logoutAt })
+          : 0;
 
       days.set(date, {
         employeeId,
@@ -201,8 +212,12 @@ export async function loadAttendanceDays(
             ? Math.max(0, lateOf(punch, shiftStart))
             : 0,
         status,
-        fromActivity: mask != null && countSlots(mask) > 0,
-        leaveType: record?.leaveType ?? (leave ? leave.leaveType : null),
+        fromActivity: readAsObserved && countSlots(mask) > 0,
+        // The approved request decides the leave type, as on the calendar
+        // (attendanceOf). The row's own label is a copy written beside the
+        // request and can be stale or differ from it; it is never read here.
+        leaveType:
+          (status === 'Leave' || status === 'Half day') && leave ? leave.leaveType : null,
         editNote: record?.editNote ?? null,
         source: record?.source ?? 'app',
         editedBy: record?.editedBy ?? null,
@@ -213,6 +228,67 @@ export async function loadAttendanceDays(
   }
 
   return byEmployee;
+}
+
+/**
+ * Paid leave the balance could not cover, shown as unpaid — the same reading
+ * the calendar gives. A request is approved as Earned whether or not the
+ * balance can pay for it; the ledger settles that month by month and the
+ * shortfall is deducted from salary. Without this the reports counted such a
+ * day as EL while the calendar and the payslip called it LOP.
+ *
+ * Walks the person's days in date order, the earlier days being the ones the
+ * balance paid for. The day's note says why, so the LOP report can show it.
+ */
+export function settleLeaveShortfall(days: AttendanceDay[], months: MonthSettlement[]): AttendanceDay[] {
+  const settled = applyBalanceShortfall(days, months);
+  return settled.map((day, i) =>
+    day.leaveType === 'Unpaid' && days[i].leaveType !== 'Unpaid'
+      ? { ...day, editNote: day.editNote ?? BALANCE_SHORTFALL_NOTE }
+      : day,
+  );
+}
+
+/**
+ * Which deduction, if any, one day is — read exactly as the calendar paints
+ * its tiles, so the summary's LOP columns, the LOP report's list and the
+ * calendar legend always add up to the same figure:
+ *
+ *   - a past working day with no login at all: a full day (the calendar's
+ *     'Not marked · LOP')
+ *   - an unpaid full day of leave: a full day
+ *   - an unpaid half day — a late check-in charged as one, or a half-day
+ *     unpaid request: a half day
+ *
+ * The status is the derived one, so the approved leave request decides what
+ * the day is, never a note on the attendance row. A missed check-out whose
+ * request was only ever widened to a half day is half a day here too, because
+ * that is what the payslip deducts. Anything else — an off day, a holiday, a
+ * day still to come, a worked day with a stale unpaid label — is not a
+ * deduction.
+ */
+export function lopOf(day: AttendanceDay): 'half' | 'full' | null {
+  if (day.status === 'No login') return 'full';
+  if (day.leaveType !== 'Unpaid') return null;
+  if (day.status === 'Leave') return 'full';
+  if (day.status === 'Half day') return 'half';
+  return null;
+}
+
+/** The text a deduction is explained with, when the row itself does not say. */
+export const isMissedCheckout = (day: AttendanceDay): boolean =>
+  Boolean(day.editNote?.includes('Missed check-out')) ||
+  (day.status === 'Leave' && day.leaveType === 'Unpaid' && Boolean(day.loginAt) && !day.logoutAt && day.activeHours === 0);
+
+/**
+ * How much paid leave one day drew from the balance: 1 for a full day, 0.5 for
+ * a half day, 0 otherwise. Unpaid never draws, so it is never counted here.
+ */
+export function paidLeaveOf(day: AttendanceDay): number {
+  if (!day.leaveType || day.leaveType === 'Unpaid') return 0;
+  if (day.status === 'Leave') return 1;
+  if (day.status === 'Half day') return 0.5;
+  return 0;
 }
 
 /** `10:00–19:00`, from the person's own schedule rather than a constant. */

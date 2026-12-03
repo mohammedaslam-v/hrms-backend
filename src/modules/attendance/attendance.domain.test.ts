@@ -685,3 +685,36 @@ describe('applyBalanceShortfall — paid leave the balance could not cover shows
     assert.deepEqual(november, copy);
   });
 });
+
+describe('joining and leaving dates', () => {
+  it('marks days before dateOfJoining as Not joined instead of Absent, Holiday, or Weekly off', () => {
+    const doj = '2026-11-14';
+    assert.equal(
+      resolveDayStatus(facts({ date: '2026-11-13', today: '2026-11-30', dateOfJoining: doj })),
+      'Not joined',
+    );
+    assert.equal(
+      resolveDayStatus(facts({ date: '2026-11-08', today: '2026-11-30', weeklyOff: ['Sun'], dateOfJoining: doj })),
+      'Not joined',
+    );
+    assert.equal(
+      resolveDayStatus(facts({ date: '2026-11-01', today: '2026-11-30', holidayName: 'Diwali', dateOfJoining: doj })),
+      'Not joined',
+    );
+    assert.equal(
+      resolveDayStatus(facts({ date: '2026-11-14', today: '2026-11-30', dateOfJoining: doj })),
+      'Absent',
+    );
+  });
+
+  it('marks days after dateOfLeaving as Not joined', () => {
+    assert.equal(
+      resolveDayStatus(facts({ date: '2026-11-21', today: '2026-11-30', dateOfLeaving: '2026-11-20' })),
+      'Not joined',
+    );
+    assert.equal(
+      resolveDayStatus(facts({ date: '2026-11-20', today: '2026-11-30', dateOfLeaving: '2026-11-20' })),
+      'Absent',
+    );
+  });
+});

@@ -344,6 +344,9 @@ export const createContainer = () => {
     leaveRepository,
     goalsRepository,
     orgRepository,
+    // So a paid leave day the balance could not cover reads as LOP in the
+    // reports, as it does on the calendar and the payslip.
+    leaveService,
   );
   const reportsController = new ReportsController(reportsService);
   const companyPolicyRepository: ICompanyPolicyRepository = new CompanyPolicyRepository(pool);

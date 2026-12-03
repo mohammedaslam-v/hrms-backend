@@ -194,6 +194,8 @@ export class DashboardService implements IDashboardService {
       slots: readAsObserved ? mask : undefined,
       shiftStart: schedule.shiftStart,
       lateGraceMinutes: policy.lateGraceMinutes,
+      dateOfJoining: schedule.dateOfJoining ?? null,
+      dateOfLeaving: schedule.dateOfLeaving,
     });
   }
 

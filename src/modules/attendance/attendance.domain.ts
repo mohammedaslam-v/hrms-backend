@@ -50,7 +50,8 @@ export type AttendanceStatus =
   | 'Leave'
   | 'Weekly off'
   | 'Holiday'
-  | 'Not in yet';
+  | 'Not in yet'
+  | 'Not joined';
 
 /** A day's punch pair. `logoutAt` is null while the person is still checked in. */
 export interface Punch {
@@ -121,6 +122,9 @@ export interface DayFacts {
   lateGraceMinutes: number;
   lateHalfDayMinutes?: number;
   recheckInAt?: string | null;
+  /** Employment window: days outside [dateOfJoining, dateOfLeaving] are 'Not joined'. */
+  dateOfJoining?: string | null;
+  dateOfLeaving?: string | null;
 }
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
@@ -526,6 +530,9 @@ export function seenBetween(mask: SlotMask): { first: string | null; last: strin
  * has not finished cannot be an absence — that is what 'Not in yet' is for.
  */
 export function resolveDayStatus(facts: DayFacts): AttendanceStatus {
+  if (facts.dateOfJoining && facts.date < facts.dateOfJoining) return 'Not joined';
+  if (facts.dateOfLeaving && facts.date > facts.dateOfLeaving) return 'Not joined';
+
   if (facts.holidayName) return 'Holiday';
 
   // A punch on a weekly off still records its hours — see attendanceOf() — but
@@ -752,7 +759,9 @@ export const BALANCE_SHORTFALL_NOTE = 'Leave balance exhausted · loss of pay';
  * A month the ledger has not settled (a future month, or another leave year)
  * has no row here and is left as it is.
  */
-export function applyBalanceShortfall(bars: WeekBar[], months: MonthSettlement[]): WeekBar[] {
+export function applyBalanceShortfall<
+  T extends { date: string; status: string; leaveType?: string | null; note?: string | null },
+>(bars: T[], months: MonthSettlement[]): T[] {
   const out = bars.map((bar) => ({ ...bar }));
 
   for (const row of months) {
@@ -762,7 +771,7 @@ export function applyBalanceShortfall(bars: WeekBar[], months: MonthSettlement[]
 
     for (const bar of out) {
       if (!bar.date.startsWith(row.month)) continue;
-      if (bar.leaveType === null || bar.leaveType === 'Unpaid') continue;
+      if (bar.leaveType == null || bar.leaveType === 'Unpaid') continue;
       if (bar.status !== 'Leave' && bar.status !== 'Half day') continue;
 
       const weight = bar.status === 'Half day' ? 0.5 : 1;

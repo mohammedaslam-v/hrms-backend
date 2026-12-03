@@ -84,6 +84,16 @@ describe('accrual — January to December', () => {
     assert.deepEqual(l.rows.map((r) => r.month), ['2026-07', '2026-08', '2026-09']);
   });
 
+  it('credits only from November for a 14 Nov joiner', () => {
+    const nov = ledger({ dateOfJoining: '2026-11-14', uptoMonth: '2026-11' });
+    assert.equal(nov.credited, 2);
+    assert.deepEqual(nov.rows.map((r) => r.month), ['2026-11']);
+
+    const dec = ledger({ dateOfJoining: '2026-11-14', uptoMonth: '2026-12' });
+    assert.equal(dec.credited, 4);
+    assert.deepEqual(dec.rows.map((r) => r.month), ['2026-11', '2026-12']);
+  });
+
   it('stops crediting after the leaving month', () => {
     const l = ledger({ dateOfLeaving: '2026-06-30' });
     assert.equal(l.credited, 12); // Jan through Jun
