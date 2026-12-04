@@ -116,15 +116,17 @@ export const env = {
     enabled: (process.env.OFFICE_GEOFENCE_ENABLED ?? 'true') !== 'false',
     lat: Number.parseFloat(process.env.OFFICE_LAT ?? '12.900510'),
     lng: Number.parseFloat(process.env.OFFICE_LNG ?? '77.650850'),
-    // The radius people are told: the screens say "within 350 m".
-    // Tightened from 500 on 19 Nov 2026: 500 + 300 let a café down the road pass.
-    radiusM: Number.parseFloat(process.env.OFFICE_RADIUS_M ?? '350'),
-    homeRadiusM: Number.parseFloat(process.env.HOME_RADIUS_M ?? '500'),
+    // The radius people are told: the screens say "within 150 m".
+    // 500 → 350 on 19 Nov 2026 (500 + 300 let a café down the road pass),
+    // then 350 → 150 on 4 Dec 2026.
+    radiusM: Number.parseFloat(process.env.OFFICE_RADIUS_M ?? '150'),
+    // Home and second locations: the screens say "within 250 m".
+    homeRadiusM: Number.parseFloat(process.env.HOME_RADIUS_M ?? '250'),
     // Hidden margin for GPS drift, added to the radius but never shown.
-    // Home and second places: 500 + 300 = 800 m.
-    graceM: Number.parseFloat(process.env.GEOFENCE_GRACE_M ?? '300'),
-    // The office has its own, smaller margin: 350 + 150 = 500 m.
-    officeGraceM: Number.parseFloat(process.env.OFFICE_GRACE_M ?? '150'),
+    // Home and second places: 250 + 50 = 300 m (was 500 + 300 until 4 Dec 2026).
+    graceM: Number.parseFloat(process.env.GEOFENCE_GRACE_M ?? '50'),
+    // The office has its own, smaller margin: 150 + 50 = 200 m.
+    officeGraceM: Number.parseFloat(process.env.OFFICE_GRACE_M ?? '50'),
     // A reading vaguer than ±this is "not precise enough". 200 lets ordinary
     // indoor phone and laptop Wi-Fi readings through; IP-only guesses (±1 km+) still fail.
     maxAccuracyM: Number.parseFloat(process.env.OFFICE_MAX_ACCURACY_M ?? '200'),
