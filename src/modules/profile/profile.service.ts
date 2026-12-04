@@ -110,6 +110,9 @@ const DOCUMENT_LABELS: Record<DocumentKey, string> = {
 };
 
 export class ProfileService implements IProfileService {
+  private pendingExitsRun: Promise<number> | null = null;
+  private lastExitKick = 0;
+
   constructor(
     private readonly profileRepository: IProfileRepository,
     private readonly accessService: IAccessService,
@@ -344,7 +347,7 @@ export class ProfileService implements IProfileService {
       throw ApiError.notFound('That employee record does not exist.');
     }
 
-    await this.profileRepository.updateLoginDisabled(subjectId, disabled);
+    await this.profileRepository.updateLoginDisabled(subjectId, disabled, viewerId);
     return { isLoginDisabled: disabled };
   }
 
@@ -370,7 +373,7 @@ export class ProfileService implements IProfileService {
       throw ApiError.notFound('That employee record does not exist.');
     }
 
-    await this.profileRepository.dismissEmployee(subjectId, dto);
+    await this.profileRepository.dismissEmployee(subjectId, dto, viewerId);
   }
 
   async toggleSalary(
@@ -542,7 +545,7 @@ export class ProfileService implements IProfileService {
       }
     }
 
-    await this.profileRepository.updatePersonalDetails(subjectId, dto);
+    await this.profileRepository.updatePersonalDetails(subjectId, dto, viewerId);
     if (targetLeaveBalance !== undefined) {
       // Compute the diff after date_of_joining / date_of_leaving changes are saved
       // so leave credits are anchored to the updated joining month.
@@ -662,7 +665,28 @@ async updateEmploymentType(
       throw ApiError.notFound('That employee record does not exist.');
     }
 
-    await this.profileRepository.deleteEmployee(subjectId, record.adminId);
+    await this.profileRepository.deleteEmployee(subjectId, record.adminId, viewerId);
+  }
+
+  /** Throttled sweep for future date_of_leaving / last_working_day exits arriving today. */
+  kickPendingExits(): void {
+    const at = Date.now();
+    if (at - this.lastExitKick < 5 * 60_000) return;
+    this.lastExitKick = at;
+    this.deactivateExpiredLeavers()
+      .then((count) => {
+        if (count > 0) console.log(`[ProfileService] Deactivated ${count} expired leaver(s) and reassigned open tickets.`);
+      })
+      .catch((err) => console.error('[ProfileService] Pending exit sweep failed:', err));
+  }
+
+  deactivateExpiredLeavers(): Promise<number> {
+    if (!this.pendingExitsRun) {
+      this.pendingExitsRun = this.profileRepository.deactivateExpiredLeavers().finally(() => {
+        this.pendingExitsRun = null;
+      });
+    }
+    return this.pendingExitsRun;
   }
 
   private async leaveBalanceOf(employeeId: number): Promise<number> {

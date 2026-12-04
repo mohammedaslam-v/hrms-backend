@@ -8,6 +8,10 @@ import { DismissEmployeeDto, DocumentKey, SaveDocumentDto, ToggleSalaryDto } fro
 export class ProfileController {
   constructor(private readonly profileService: IProfileService) {}
 
+  kickPendingExits(): void {
+    this.profileService.kickPendingExits?.();
+  }
+
   getMine: RequestHandler = asyncHandler(async (req, res) => {
     const { employeeId } = req as AuthenticatedRequest;
     res.json({ success: true, data: await this.profileService.getProfile(employeeId, employeeId) });

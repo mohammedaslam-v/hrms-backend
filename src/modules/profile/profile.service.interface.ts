@@ -75,4 +75,10 @@ export interface IProfileService {
     subjectId: number,
     dto: UpdateCompensationDto,
   ): Promise<CompensationView>;
+
+  /** Starts a throttled sweep for employees whose date_of_leaving <= today. */
+  kickPendingExits?(): void;
+
+  /** Deactivates accounts whose leaving date has arrived and reassigns open tickets. */
+  deactivateExpiredLeavers?(): Promise<number>;
 }

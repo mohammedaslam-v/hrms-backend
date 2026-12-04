@@ -1,6 +1,12 @@
 import { Pool, RowDataPacket } from 'mysql2/promise';
 import { IProfileRepository } from './profile.repository.interface';
 import {
+  AutoReassignActor,
+  istToday,
+  reassignOpenSupportTickets,
+  SYSTEM_ADMIN_ID,
+} from './ticket-auto-reassign';
+import {
   DismissEmployeeDto,
   DocumentKey,
   HomeLocation,
@@ -362,14 +368,42 @@ export class ProfileRepository implements IProfileRepository {
   }
 
 
+  /** Resolves the acting HR employee into an admin_id + display name for ticket audit notes. */
+  private async resolveActor(actorEmployeeId?: number): Promise<AutoReassignActor> {
+    if (!actorEmployeeId) {
+      return { adminId: SYSTEM_ADMIN_ID, name: 'System' };
+    }
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      `SELECT e.admin_id, e.full_name, a.name AS admin_name
+         FROM hrms_employees e
+         LEFT JOIN admins a ON a.id = e.admin_id
+        WHERE e.id = ?
+        LIMIT 1`,
+      [actorEmployeeId],
+    );
+    const row = rows[0];
+    if (!row) {
+      return { adminId: SYSTEM_ADMIN_ID, name: 'System' };
+    }
+    return {
+      adminId: (row.admin_id as number | null) ?? SYSTEM_ADMIN_ID,
+      name: String(row.full_name || row.admin_name || 'System').trim() || 'System',
+    };
+  }
+
   /**
    * Synchronises the lifecycle status of an employee with the linked admins and
    * customerserviceagents records in the main portal.
    *
-   * - active = false: sets admins.deleted_at = NOW() and customerserviceagents.status = 'Inactive'
+   * - active = false: in one transaction sets admins.deleted_at = NOW(),
+   *   customerserviceagents.status = 'Inactive', and reassigns open support tickets.
    * - active = true: sets admins.deleted_at = NULL and customerserviceagents.status = 'Active'
    */
-  private async syncAdminAccountState(adminId: number | null, active: boolean): Promise<void> {
+  private async syncAdminAccountState(
+    adminId: number | null,
+    active: boolean,
+    actor?: AutoReassignActor,
+  ): Promise<void> {
     if (!adminId) return;
 
     if (active) {
@@ -384,22 +418,34 @@ export class ProfileRepository implements IProfileRepository {
         'WHERE a.id = ?',
         [adminId],
       );
-    } else {
-      await this.pool.execute(
+      return;
+    }
+
+    const conn = await this.pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      await conn.execute(
         'UPDATE admins SET deleted_at = NOW(), updated_at = NOW() WHERE id = ? AND deleted_at IS NULL',
         [adminId],
       );
-      await this.pool.execute(
+      await conn.execute(
         'UPDATE customerserviceagents csa ' +
         'JOIN admins a ON a.customerserviceagent_id = csa.id ' +
         'SET csa.status = \'Inactive\', csa.deleted_at = COALESCE(csa.deleted_at, NOW()) ' +
         'WHERE a.id = ?',
         [adminId],
       );
+      await reassignOpenSupportTickets(conn, { adminId, actor });
+      await conn.commit();
+    } catch (err) {
+      await conn.rollback();
+      throw err;
+    } finally {
+      conn.release();
     }
   }
 
-  async updateLoginDisabled(employeeId: number, disabled: boolean): Promise<void> {
+  async updateLoginDisabled(employeeId: number, disabled: boolean, actorEmployeeId?: number): Promise<void> {
     const [empRows] = await this.pool.execute<RowDataPacket[]>(
       `SELECT admin_id FROM hrms_employees WHERE id = ?`,
       [employeeId],
@@ -422,13 +468,14 @@ export class ProfileRepository implements IProfileRepository {
           WHERE employee_id = ? AND revoked_at IS NULL`,
         [employeeId],
       );
-      await this.syncAdminAccountState(adminId, false);
+      const actor = await this.resolveActor(actorEmployeeId);
+      await this.syncAdminAccountState(adminId, false, actor);
     } else {
       await this.syncAdminAccountState(adminId, true);
     }
   }
 
-  async dismissEmployee(employeeId: number, dto: DismissEmployeeDto): Promise<void> {
+  async dismissEmployee(employeeId: number, dto: DismissEmployeeDto, actorEmployeeId?: number): Promise<void> {
     const lastWorking = dto.lastWorkingDay ? dto.lastWorkingDay.slice(0, 10) : null;
     const resignation = dto.resignationDate ? dto.resignationDate.slice(0, 10) : null;
 
@@ -459,10 +506,9 @@ export class ProfileRepository implements IProfileRepository {
       [employeeId],
     );
     const adminId = (empRows[0]?.admin_id as number) ?? null;
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = istToday();
 
     if (!lastWorking || lastWorking <= todayStr) {
-      await this.syncAdminAccountState(adminId, false);
       await this.pool.execute(
         `UPDATE hrms_sessions
             SET revoked_at = NOW(),
@@ -470,6 +516,8 @@ export class ProfileRepository implements IProfileRepository {
           WHERE employee_id = ? AND revoked_at IS NULL`,
         [employeeId],
       );
+      const actor = await this.resolveActor(actorEmployeeId);
+      await this.syncAdminAccountState(adminId, false, actor);
     }
   }
 
@@ -496,7 +544,7 @@ export class ProfileRepository implements IProfileRepository {
     );
   }
 
-    async updatePersonalDetails(employeeId: number, dto: UpdatePersonalDetailsDto): Promise<void> {
+    async updatePersonalDetails(employeeId: number, dto: UpdatePersonalDetailsDto, actorEmployeeId?: number): Promise<void> {
     const [empRows] = await this.pool.execute<any[]>(
       `SELECT id, admin_id FROM hrms_employees WHERE id = ?`,
       [employeeId],
@@ -597,9 +645,17 @@ export class ProfileRepository implements IProfileRepository {
       empValues.push(leavingVal);
 
       if (adminId) {
-        const todayStr = new Date().toISOString().slice(0, 10);
+        const todayStr = istToday();
         if (leavingVal && leavingVal <= todayStr) {
-          await this.syncAdminAccountState(adminId, false);
+          await this.pool.execute(
+            `UPDATE hrms_sessions
+                SET revoked_at = NOW(),
+                    revoked_reason = 'employee_left'
+              WHERE employee_id = ? AND revoked_at IS NULL`,
+            [employeeId],
+          );
+          const actor = await this.resolveActor(actorEmployeeId);
+          await this.syncAdminAccountState(adminId, false, actor);
         } else if (!leavingVal || leavingVal > todayStr) {
           const [checkDisabled] = await this.pool.execute<RowDataPacket[]>(
             `SELECT is_login_disabled FROM hrms_employees WHERE id = ?`,
@@ -739,14 +795,15 @@ async updateEmploymentType(employeeId: number, employmentType: string): Promise<
     );
   }
 
-  async deleteEmployee(employeeId: number, adminId: number | null): Promise<void> {
+  async deleteEmployee(employeeId: number, adminId: number | null, actorEmployeeId?: number): Promise<void> {
     await this.pool.execute(
       `UPDATE hrms_employees SET deleted_at = NOW() WHERE id = ?`,
       [employeeId],
     );
 
     if (adminId) {
-      await this.syncAdminAccountState(adminId, false);
+      const actor = await this.resolveActor(actorEmployeeId);
+      await this.syncAdminAccountState(adminId, false, actor);
     }
 
     await this.pool.execute(
@@ -756,6 +813,39 @@ async updateEmploymentType(employeeId: number, employmentType: string): Promise<
         WHERE employee_id = ? AND revoked_at IS NULL`,
       [employeeId],
     );
+  }
+
+  async deactivateExpiredLeavers(): Promise<number> {
+    const todayStr = istToday();
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      `SELECT e.id AS employee_id, e.admin_id
+         FROM hrms_employees e
+         JOIN admins a ON a.id = e.admin_id
+         LEFT JOIN customerserviceagents csa ON csa.id = a.customerserviceagent_id AND csa.deleted_at IS NULL
+        WHERE e.deleted_at IS NULL
+          AND e.date_of_leaving IS NOT NULL
+          AND e.date_of_leaving <= ?
+          AND (a.deleted_at IS NULL OR csa.status = 'Active')`,
+      [todayStr],
+    );
+
+    let processed = 0;
+    for (const row of rows) {
+      const employeeId = Number(row.employee_id);
+      const adminId = row.admin_id ? Number(row.admin_id) : null;
+      if (!adminId) continue;
+
+      await this.pool.execute(
+        `UPDATE hrms_sessions
+            SET revoked_at = NOW(),
+                revoked_reason = 'employee_left'
+          WHERE employee_id = ? AND revoked_at IS NULL`,
+        [employeeId],
+      );
+      await this.syncAdminAccountState(adminId, false, { adminId: SYSTEM_ADMIN_ID, name: 'System' });
+      processed++;
+    }
+    return processed;
   }
 
   private mapProfile(row: ProfileRow): ProfileRecord {

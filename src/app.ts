@@ -44,6 +44,7 @@ export const createApp = (): Application => {
   // it runs without a scheduler — Cloud Run has none that survives scale-to-zero.
   app.use('/api/v1', (_req, _res, next) => {
     container.productivityService.kick();
+    container.profileController.kickPendingExits();
     next();
   });
 

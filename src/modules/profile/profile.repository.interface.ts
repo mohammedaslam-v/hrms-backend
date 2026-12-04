@@ -23,9 +23,9 @@ export interface IProfileRepository {
 
   findDocumentPath(employeeId: number, key: DocumentKey): Promise<string | null>;
 
-  updateLoginDisabled(employeeId: number, disabled: boolean): Promise<void>;
+  updateLoginDisabled(employeeId: number, disabled: boolean, actorEmployeeId?: number): Promise<void>;
 
-  dismissEmployee(employeeId: number, dto: DismissEmployeeDto): Promise<void>;
+  dismissEmployee(employeeId: number, dto: DismissEmployeeDto, actorEmployeeId?: number): Promise<void>;
 
   updateSalaryStopped(employeeId: number, stopped: boolean, reason?: string | null): Promise<void>;
 
@@ -33,7 +33,7 @@ export interface IProfileRepository {
 
   updateWorkMode(employeeId: number, workMode: string): Promise<void>;
 
-  updatePersonalDetails(employeeId: number, dto: UpdatePersonalDetailsDto): Promise<void>;
+  updatePersonalDetails(employeeId: number, dto: UpdatePersonalDetailsDto, actorEmployeeId?: number): Promise<void>;
 
   /** Saves a geofence place (null clears it) and stamps who did it, and when. */
   saveLocation(
@@ -51,5 +51,8 @@ export interface IProfileRepository {
     employeeId: number,
   ): Promise<{ workMode: string | null; saved: boolean; enabled: boolean } | null>;
 
-  deleteEmployee(employeeId: number, adminId: number | null): Promise<void>;
+  deleteEmployee(employeeId: number, adminId: number | null, actorEmployeeId?: number): Promise<void>;
+
+  /** Deactivates accounts whose future date_of_leaving has now arrived and reassigns their open tickets. */
+  deactivateExpiredLeavers(): Promise<number>;
 }
