@@ -5,12 +5,16 @@ import {
   CreateEmployeeDto,
   CreateEmployeeRequestDto,
   CreateEmployeeResult,
+  DepartmentMetaOption,
+  DepartmentRoleMetaOption,
   Employee,
   EmployeeMetaDto,
   EmployeeStatus,
   ManagerOption,
+  RoleMetaOption,
   UpdateEmployeeDto,
 } from './employee.model';
+import { toDepartmentCode } from '../departments/departments.model';
 import { ApiError } from '../../utils/api-error';
 import type { SalaryComponents } from '../salary/salary.domain';
 import { sealFigures } from '../compensation/compensation.domain';
@@ -165,26 +169,64 @@ export class EmployeeRepository implements IEmployeeRepository {
 
   async getMeta(): Promise<EmployeeMetaDto> {
     const [deptRows] = await this.pool.query<RowDataPacket[]>(
-      `SELECT DISTINCT department FROM hrms_employees
-       WHERE department IS NOT NULL AND TRIM(department) != ''
-       ORDER BY department`,
+      `SELECT id, code, name, color
+         FROM departments
+        WHERE is_active = 1
+        ORDER BY sort_order ASC, name ASC, id ASC`,
     );
-    const existingDepts = deptRows.map((r) => String(r.department).trim());
-    const defaultDepts = ['Leadership', 'Sales', 'Marketing', 'Curriculum', 'Tech', 'Operations', 'People', 'HR'];
-    const departments = Array.from(new Set([...defaultDepts, ...existingDepts]));
+    const departmentOptions: DepartmentMetaOption[] = deptRows.map((r) => ({
+      id: Number(r.id),
+      code: String(r.code),
+      name: String(r.name),
+      color: r.color ? String(r.color) : null,
+    }));
+    const departments = departmentOptions.map((d) => d.name);
+
+    const [roleRows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT id, code, name, is_access_level
+         FROM roles
+        WHERE is_active = 1
+        ORDER BY sort_order ASC, id ASC`,
+    );
+    const roles: RoleMetaOption[] = roleRows.map((r) => ({
+      id: Number(r.id),
+      code: String(r.code),
+      name: String(r.name),
+      isAccessLevel: Number(r.is_access_level) === 1,
+    }));
+
+    const [deptRoleRows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT dr.id, dr.department_id, dr.role_id, r.code AS role_code, r.name AS role_name, r.is_access_level
+         FROM department_roles dr
+         JOIN roles r ON r.id = dr.role_id
+         JOIN departments d ON d.id = dr.department_id
+        WHERE dr.is_active = 1 AND r.is_active = 1 AND d.is_active = 1
+        ORDER BY dr.department_id ASC, dr.sort_order ASC, r.sort_order ASC, r.id ASC`,
+    );
+    const departmentRoles: DepartmentRoleMetaOption[] = deptRoleRows.map((r) => ({
+      id: Number(r.id),
+      departmentId: Number(r.department_id),
+      roleId: Number(r.role_id),
+      roleCode: String(r.role_code),
+      roleName: String(r.role_name),
+      isAccessLevel: Number(r.is_access_level) === 1,
+    }));
 
     const [managerRows] = await this.pool.query<RowDataPacket[]>(
-      `SELECT id, full_name, employee_code, department, designation
-       FROM hrms_employees
-       WHERE (date_of_leaving IS NULL OR date_of_leaving >= CURDATE())
-         AND (deleted_at IS NULL)
-       ORDER BY full_name`,
+      `SELECT e.id, e.full_name, e.employee_code, e.department_id,
+              COALESCE(d.name, e.department) AS department, e.designation
+         FROM hrms_employees e
+         LEFT JOIN departments d ON d.id = e.department_id
+        WHERE (e.date_of_leaving IS NULL OR e.date_of_leaving >= CURDATE())
+          AND (e.deleted_at IS NULL)
+        ORDER BY e.full_name`,
     );
     const managers: ManagerOption[] = managerRows.map((r) => ({
       id: Number(r.id),
       name: String(r.full_name),
       employeeCode: String(r.employee_code),
       department: r.department ? String(r.department) : null,
+      departmentId: r.department_id ? Number(r.department_id) : null,
       designation: r.designation ? String(r.designation) : null,
     }));
 
@@ -198,6 +240,9 @@ export class EmployeeRepository implements IEmployeeRepository {
 
     return {
       departments,
+      departmentOptions,
+      roles,
+      departmentRoles,
       managers,
       workStates: ['Karnataka', 'Maharashtra', 'Telangana', 'Delhi', 'Tamil Nadu'],
       workModes: ['WFH', 'WFO', 'Hybrid'],
@@ -229,7 +274,7 @@ export class EmployeeRepository implements IEmployeeRepository {
       const incomingEmail = dto.workEmail.trim().toLowerCase();
       // Check both email and personal_email so portal accounts under official or personal addresses are matched
       const [byEmail] = await connection.query<RowDataPacket[]>(
-        `SELECT id, name, email, personal_email, mobile, customerserviceagent_id FROM admins
+        `SELECT id, name, email, personal_email, mobile, customerserviceagent_id, role, role_id, department_id FROM admins
           WHERE (email = ? OR personal_email = ?) AND deleted_at IS NULL LIMIT 1 FOR UPDATE`,
         [incomingEmail, incomingEmail],
       );
@@ -241,7 +286,7 @@ export class EmployeeRepository implements IEmployeeRepository {
       let byPhoneRow: RowDataPacket | null = null;
       if (cleanPhone) {
         const [byPhone] = await connection.query<RowDataPacket[]>(
-          `SELECT id, name, email, personal_email, mobile, customerserviceagent_id FROM admins
+          `SELECT id, name, email, personal_email, mobile, customerserviceagent_id, role, role_id, department_id FROM admins
             WHERE deleted_at IS NULL
               AND LENGTH(REGEXP_REPLACE(mobile, '[^0-9]', '')) >= 7
               AND (
@@ -328,19 +373,138 @@ export class EmployeeRepository implements IEmployeeRepository {
         }
       }
 
-      // 2–3. A portal account: reuse the existing one, or create it.
-      //
-      // When linking, the admins row is not touched at all — its password,
-      // role and `access` belong to the old portal, which the person is already
-      // signing into. The details from this form go to hrms_employees only.
+      // 2. Resolve department (existing ID, inline "Other" new name, or legacy name string)
+      let resolvedDeptId: number | null = null;
+      let resolvedDeptName: string | null = null;
+      let resolvedDeptCode: string | null = null;
+
+      const newDeptName = dto.newDepartmentName?.trim();
+      if (newDeptName) {
+        const [existingDept] = await connection.query<RowDataPacket[]>(
+          `SELECT id, code, name, is_active FROM departments WHERE LOWER(name) = LOWER(?) LIMIT 1 FOR UPDATE`,
+          [newDeptName],
+        );
+        if (existingDept[0]) {
+          resolvedDeptId = Number(existingDept[0].id);
+          resolvedDeptCode = String(existingDept[0].code);
+          resolvedDeptName = String(existingDept[0].name);
+          if (Number(existingDept[0].is_active) === 0) {
+            await connection.execute(`UPDATE departments SET is_active = 1 WHERE id = ?`, [resolvedDeptId]);
+          }
+        } else {
+          const baseCode = toDepartmentCode(newDeptName);
+          let uniqueCode = baseCode;
+          let suffix = 2;
+          while (true) {
+            const [dupCode] = await connection.query<RowDataPacket[]>(
+              `SELECT id FROM departments WHERE UPPER(code) = UPPER(?) LIMIT 1`,
+              [uniqueCode],
+            );
+            if (dupCode.length === 0) break;
+            const suffixStr = `_${suffix}`;
+            uniqueCode = `${baseCode.slice(0, 50 - suffixStr.length)}${suffixStr}`;
+            suffix++;
+          }
+          const [deptInsert] = await connection.execute<ResultSetHeader>(
+            `INSERT INTO departments (code, name, color, is_active, sort_order)
+             VALUES (?, ?, NULL, 1, 100)`,
+            [uniqueCode, newDeptName],
+          );
+          resolvedDeptId = Number(deptInsert.insertId);
+          resolvedDeptCode = uniqueCode;
+          resolvedDeptName = newDeptName;
+        }
+      } else if (dto.departmentId !== undefined && dto.departmentId !== null) {
+        const [deptRows] = await connection.query<RowDataPacket[]>(
+          `SELECT id, code, name FROM departments WHERE id = ? LIMIT 1`,
+          [dto.departmentId],
+        );
+        if (!deptRows[0]) {
+          throw ApiError.badRequest('Selected department does not exist.');
+        }
+        resolvedDeptId = Number(deptRows[0].id);
+        resolvedDeptCode = String(deptRows[0].code);
+        resolvedDeptName = String(deptRows[0].name);
+      } else if (dto.department && dto.department.trim()) {
+        const cleanDept = dto.department.trim();
+        const [deptRows] = await connection.query<RowDataPacket[]>(
+          `SELECT id, code, name FROM departments WHERE LOWER(name) = LOWER(?) LIMIT 1`,
+          [cleanDept],
+        );
+        if (deptRows[0]) {
+          resolvedDeptId = Number(deptRows[0].id);
+          resolvedDeptCode = String(deptRows[0].code);
+          resolvedDeptName = String(deptRows[0].name);
+        } else {
+          resolvedDeptName = cleanDept;
+        }
+      }
+
+      // 3. Resolve portal role (roles table) — saved on hrms_employees.role_id and admins.role/role_id
+      let resolvedRoleId: number | null = null;
+      let resolvedRoleCode: string | null = null;
+      if (dto.roleId !== undefined && dto.roleId !== null) {
+        const [roleRows] = await connection.query<RowDataPacket[]>(
+          `SELECT id, code FROM roles WHERE id = ? LIMIT 1`,
+          [dto.roleId],
+        );
+        if (!roleRows[0]) {
+          throw ApiError.badRequest('Selected portal role does not exist.');
+        }
+        resolvedRoleId = Number(roleRows[0].id);
+        resolvedRoleCode = String(roleRows[0].code);
+      } else if (!existingAdmin) {
+        const fallbackCode = dto.hrmsRole === 'admin' ? 'Admin' : 'CSR';
+        const [roleRows] = await connection.query<RowDataPacket[]>(
+          `SELECT id, code FROM roles WHERE code = ? LIMIT 1`,
+          [fallbackCode],
+        );
+        if (roleRows[0]) {
+          resolvedRoleId = Number(roleRows[0].id);
+          resolvedRoleCode = String(roleRows[0].code);
+        } else {
+          resolvedRoleCode = fallbackCode;
+        }
+      } else {
+        resolvedRoleId = existingAdmin.role_id ? Number(existingAdmin.role_id) : null;
+        resolvedRoleCode = existingAdmin.role ? String(existingAdmin.role) : null;
+      }
+
+      // Ensure department_roles contains this combination when both are chosen (covers inline "Other" depts)
+      if (resolvedDeptId && resolvedRoleId) {
+        await connection.execute(
+          `INSERT INTO department_roles (department_id, role_id, is_active, sort_order)
+           VALUES (?, ?, 1, 100)
+           ON DUPLICATE KEY UPDATE is_active = 1`,
+          [resolvedDeptId, resolvedRoleId],
+        );
+      }
+
+      const leadTaking =
+        resolvedDeptCode === 'SALES' ||
+        resolvedDeptCode === 'PRESALES' ||
+        isLeadTaking(resolvedDeptName);
+
+      // 4. A portal account: reuse the existing one, or create it.
       let adminId: number;
       let tempPassword: string | null = null;
       if (linkAdminId !== null) {
         adminId = linkAdminId;
-        // Ensure previously soft-deleted accounts are re-enabled upon employee onboarding
+        // Re-enable soft-deleted account and keep department_id / explicitly chosen role_id in sync
+        const adminUpdates: string[] = [`deleted_at = NULL`, `updated_at = NOW()`];
+        const adminParams: Array<string | number | null> = [];
+        if (resolvedDeptId !== null) {
+          adminUpdates.push(`department_id = ?`);
+          adminParams.push(resolvedDeptId);
+        }
+        if (dto.roleId !== undefined && dto.roleId !== null && resolvedRoleId !== null && resolvedRoleCode !== null) {
+          adminUpdates.push(`role = ?`, `role_id = ?`);
+          adminParams.push(resolvedRoleCode, resolvedRoleId);
+        }
+        adminParams.push(adminId);
         await connection.execute(
-          `UPDATE admins SET deleted_at = NULL, updated_at = NOW() WHERE id = ?`,
-          [adminId],
+          `UPDATE admins SET ${adminUpdates.join(', ')} WHERE id = ?`,
+          adminParams,
         );
         await connection.execute(
           `UPDATE customerserviceagents csa
@@ -359,7 +523,7 @@ export class EmployeeRepository implements IEmployeeRepository {
             personalEmail: existingAdmin?.personal_email ?? null,
             dateOfBirth: dto.dateOfBirth || null,
             dateOfJoining: dto.dateOfJoining || null,
-            salesActive: isLeadTaking(dto.department),
+            salesActive: leadTaking,
           });
           await connection.execute(
             `UPDATE admins SET customerserviceagent_id = ?, updated_at = NOW() WHERE id = ?`,
@@ -380,14 +544,14 @@ export class EmployeeRepository implements IEmployeeRepository {
           personalEmail,
           dateOfBirth: dto.dateOfBirth || null,
           dateOfJoining: dto.dateOfJoining || null,
-          salesActive: isLeadTaking(dto.department),
+          salesActive: leadTaking,
         });
 
         const [adminResult] = await connection.execute<ResultSetHeader>(
           `INSERT INTO admins (
-            name, email, personal_email, mobile, password, date_of_birth, pan, role,
-            customerserviceagent_id, paid_booking_access, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NOW(), NOW())`,
+            name, email, personal_email, mobile, password, date_of_birth, pan, role, role_id,
+            department_id, customerserviceagent_id, paid_booking_access, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NOW(), NOW())`,
           [
             dto.fullName,
             dto.workEmail,
@@ -396,7 +560,9 @@ export class EmployeeRepository implements IEmployeeRepository {
             passwordHash,
             dto.dateOfBirth || null,
             dto.pan ? dto.pan.toUpperCase() : null,
-            dto.hrmsRole === 'admin' ? 'Admin' : 'CSR',
+            resolvedRoleCode || (dto.hrmsRole === 'admin' ? 'Admin' : 'CSR'),
+            resolvedRoleId,
+            resolvedDeptId,
             agentId,
           ],
         );
@@ -426,10 +592,10 @@ export class EmployeeRepository implements IEmployeeRepository {
       const [empResult] = await connection.execute<ResultSetHeader>(
         `INSERT INTO hrms_employees (
           admin_id, employee_code, full_name, work_email, phone, manager_id,
-          department, designation, employment_type, work_mode, work_state,
+          department, department_id, designation, employment_type, work_mode, work_state,
           shift_start, shift_end, weekly_off, date_of_joining, date_of_leaving,
-          date_of_birth, pan, uan, opening_leave, hrms_role, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())`,
+          date_of_birth, pan, uan, opening_leave, hrms_role, role_id, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())`,
         [
           adminId,
           employeeCode,
@@ -437,7 +603,8 @@ export class EmployeeRepository implements IEmployeeRepository {
           dto.workEmail,
           dto.phone || null,
           dto.managerId || null,
-          dto.department || null,
+          resolvedDeptName || null,
+          resolvedDeptId,
           dto.title || 'Associate',
           dto.employmentType || 'Employee',
           dto.workMode || 'WFO',
@@ -452,6 +619,7 @@ export class EmployeeRepository implements IEmployeeRepository {
           dto.uan || null,
           dto.openingLeave ?? 0.0,
           dto.hrmsRole || 'employee',
+          resolvedRoleId,
         ],
       );
       const employeeId = empResult.insertId;

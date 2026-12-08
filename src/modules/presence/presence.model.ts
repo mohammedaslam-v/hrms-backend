@@ -188,4 +188,5 @@ export interface LatestPresenceForAdmin extends LatestPresenceRow {
 export interface UnlinkedPresenceRow extends LatestPresenceForAdmin {
   name: string;
   role: string;
+  department?: string | null;
 }

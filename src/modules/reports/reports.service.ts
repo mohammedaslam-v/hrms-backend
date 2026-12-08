@@ -193,7 +193,7 @@ export class ReportsService implements IReportsService {
    */
   async getActiveTime(
     viewerId: number,
-    options: { from: string; to: string; employeeIds?: number[]; department?: string },
+    options: { from: string; to: string; employeeIds?: number[]; department?: string; departmentId?: number },
   ): Promise<ActiveTimeView> {
     if (!this.authService || !this.orgRepository || !this.attendanceRepository) {
       throw new ApiError(503, 'Active time is not available right now.');
@@ -222,7 +222,11 @@ export class ReportsService implements IReportsService {
       .filter((m) => (!m.dateOfLeaving || m.dateOfLeaving >= from) && (!m.dateOfJoining || m.dateOfJoining <= to));
 
     let members = scope;
-    if (options.department) members = members.filter((m) => m.department === options.department);
+    if (options.departmentId) {
+      members = members.filter((m) => m.departmentId === options.departmentId);
+    } else if (options.department) {
+      members = members.filter((m) => m.department === options.department);
+    }
     if (options.employeeIds && options.employeeIds.length > 0) {
       const wanted = new Set(options.employeeIds);
       members = members.filter((m) => wanted.has(m.id));
@@ -262,7 +266,7 @@ export class ReportsService implements IReportsService {
    */
   async getActivities(
     viewerId: number,
-    options: { from: string; to: string; employeeIds?: number[]; department?: string },
+    options: { from: string; to: string; employeeIds?: number[]; department?: string; departmentId?: number },
   ): Promise<ActivitiesView> {
     if (!this.authService || !this.orgRepository || !this.attendanceRepository || !this.workActivityRepository) {
       throw new ApiError(503, 'Activities are not available right now.');
@@ -301,7 +305,11 @@ export class ReportsService implements IReportsService {
     );
 
     let members = scope;
-    if (options.department) members = members.filter((m) => m.department === options.department);
+    if (options.departmentId) {
+      members = members.filter((m) => m.departmentId === options.departmentId);
+    } else if (options.department) {
+      members = members.filter((m) => m.department === options.department);
+    }
     if (options.employeeIds && options.employeeIds.length > 0) {
       const wanted = new Set(options.employeeIds);
       members = members.filter((m) => wanted.has(m.id));
@@ -331,7 +339,9 @@ export class ReportsService implements IReportsService {
 
   private filterEmployees(employees: any[], filter: ReportFilterDto): any[] {
     let result = employees;
-    if (filter.department && filter.department !== 'ALL') {
+    if (filter.departmentId) {
+      result = result.filter((e) => Number(e.department_id) === filter.departmentId);
+    } else if (filter.department && filter.department !== 'ALL') {
       result = result.filter((e) => e.department === filter.department);
     }
     if (filter.employeeId && filter.employeeId !== 'ALL') {
@@ -707,7 +717,7 @@ export class ReportsService implements IReportsService {
   private async buildBreaks(filter: ReportFilterDto): Promise<ReportResult> {
     const range = resolveRange(filter);
     const [allEmployees, breaks] = await Promise.all([
-      this.repository.findActiveEmployees(filter.department),
+      this.repository.findActiveEmployees(filter.departmentId ? String(filter.departmentId) : filter.department),
       this.repository.findBreaks(range.from, range.to),
     ]);
     const employees = this.filterEmployees(allEmployees, filter);
@@ -791,8 +801,12 @@ export class ReportsService implements IReportsService {
    */
   private async buildActivityLog(filter: ReportFilterDto): Promise<ReportResult> {
     const range = resolveRange(filter);
-    let employees = await this.repository.findActiveEmployees(filter.department);
-    if (filter.department && filter.department !== 'ALL') {
+    let employees = await this.repository.findActiveEmployees(
+      filter.departmentId ? String(filter.departmentId) : filter.department,
+    );
+    if (filter.departmentId) {
+      employees = employees.filter((e) => Number(e.department_id) === filter.departmentId);
+    } else if (filter.department && filter.department !== 'ALL') {
       employees = employees.filter((e) => e.department === filter.department);
     }
     if (filter.employeeId && filter.employeeId !== 'ALL') {
@@ -924,8 +938,12 @@ export class ReportsService implements IReportsService {
   // Attendance - day by day
   private async buildAttendance(filter: ReportFilterDto): Promise<ReportResult> {
     const range = resolveRange(filter);
-    let employees = await this.repository.findActiveEmployees(filter.department);
-    if (filter.department && filter.department !== 'ALL') {
+    let employees = await this.repository.findActiveEmployees(
+      filter.departmentId ? String(filter.departmentId) : filter.department,
+    );
+    if (filter.departmentId) {
+      employees = employees.filter((e) => Number(e.department_id) === filter.departmentId);
+    } else if (filter.department && filter.department !== 'ALL') {
       employees = employees.filter((e) => e.department === filter.department);
     }
     if (filter.employeeId && filter.employeeId !== 'ALL') {

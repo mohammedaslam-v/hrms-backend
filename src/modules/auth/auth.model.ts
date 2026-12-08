@@ -11,6 +11,11 @@ export interface AuthenticatedEmployee {
   fullName: string;
   workEmail: string;
   department: string | null;
+  departmentId: number | null;
+  departmentCode?: string | null;
+  departmentColor?: string | null;
+  roleId?: number | null;
+  portalRoleCode?: string | null;
   designation: string | null;
   dateOfJoining: string;
   tiers: AccessTier[];

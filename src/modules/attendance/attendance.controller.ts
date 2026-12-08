@@ -127,6 +127,7 @@ export class AttendanceController {
     const to = this.readDate(req.query.to, 'to');
     const targetEmpId = req.query.employeeId ? this.readId(req.query.employeeId) : undefined;
     const department = req.query.department ? String(req.query.department) : undefined;
+    const departmentId = req.query.departmentId ? this.readId(req.query.departmentId) : undefined;
     const status = req.query.status ? String(req.query.status) : undefined;
 
     res.json({
@@ -136,6 +137,7 @@ export class AttendanceController {
         to,
         employeeId: targetEmpId,
         department,
+        departmentId,
         status,
       }),
     });
@@ -146,6 +148,7 @@ export class AttendanceController {
     const from = this.readDate(req.query.from, 'from');
     const to = this.readDate(req.query.to, 'to');
     const department = req.query.department ? String(req.query.department) : undefined;
+    const departmentId = req.query.departmentId ? this.readId(req.query.departmentId) : undefined;
 
     res.json({
       success: true,
@@ -153,6 +156,7 @@ export class AttendanceController {
         from,
         to,
         department,
+        departmentId,
       }),
     });
   });

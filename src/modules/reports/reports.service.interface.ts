@@ -13,7 +13,7 @@ export interface IReportsService {
    */
   getActiveTime(
     viewerId: number,
-    options: { from: string; to: string; employeeIds?: number[]; department?: string },
+    options: { from: string; to: string; employeeIds?: number[]; department?: string; departmentId?: number },
   ): Promise<ActiveTimeView>;
 
   /**
@@ -23,6 +23,6 @@ export interface IReportsService {
    */
   getActivities(
     viewerId: number,
-    options: { from: string; to: string; employeeIds?: number[]; department?: string },
+    options: { from: string; to: string; employeeIds?: number[]; department?: string; departmentId?: number },
   ): Promise<ActivitiesView>;
 }

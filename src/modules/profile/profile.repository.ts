@@ -1,4 +1,6 @@
-import { Pool, RowDataPacket } from 'mysql2/promise';
+import { Pool, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
+import { ApiError } from '../../utils/api-error';
+import { toDepartmentCode } from '../departments/departments.model';
 import { IProfileRepository } from './profile.repository.interface';
 import {
   AutoReassignActor,
@@ -25,6 +27,12 @@ interface ProfileRow extends RowDataPacket {
   work_email: string;
   designation: string | null;
   department: string | null;
+  department_id: number | null;
+  department_code: string | null;
+  department_color: string | null;
+  role_id: number | null;
+  portal_role_code: string | null;
+  portal_role_name: string | null;
   employment_type: string | null;
   work_mode: WorkMode;
   work_state: string;
@@ -134,7 +142,13 @@ export class ProfileRepository implements IProfileRepository {
               e.full_name,
               e.work_email,
               e.designation,
-              e.department,
+              e.department_id,
+              COALESCE(d.name, e.department) AS department,
+              d.code                    AS department_code,
+              d.color                   AS department_color,
+              COALESCE(e.role_id, a.role_id) AS role_id,
+              r.code                    AS portal_role_code,
+              r.name                    AS portal_role_name,
               COALESCE(e.employment_type, "Employee") AS employment_type,
               e.work_mode,
               e.work_state,
@@ -199,6 +213,8 @@ export class ProfileRepository implements IProfileRepository {
               ss.full_name               AS second_location_set_by_name
          FROM hrms_employees e
          LEFT JOIN admins a          ON a.id = e.admin_id AND a.deleted_at IS NULL
+         LEFT JOIN departments d     ON d.id = e.department_id
+         LEFT JOIN roles r           ON r.id = COALESCE(e.role_id, a.role_id)
          LEFT JOIN hrms_employees m  ON m.id = e.manager_id
          LEFT JOIN hrms_employees hs ON hs.id = e.home_location_set_by
          LEFT JOIN hrms_employees ss ON ss.id = e.second_location_set_by
@@ -567,9 +583,112 @@ export class ProfileRepository implements IProfileRepository {
       empUpdates.push(`designation = ?`);
       empValues.push(dto.designation?.trim() || null);
     }
-    if (dto.department !== undefined) {
-      empUpdates.push(`department = ?`);
-      empValues.push(dto.department?.trim() || null);
+    let resolvedDeptId: number | null | undefined = undefined;
+    let resolvedDeptName: string | null | undefined = undefined;
+
+    if (dto.newDepartmentName !== undefined && dto.newDepartmentName !== null && dto.newDepartmentName.trim() !== '') {
+      const cleanNewDept = dto.newDepartmentName.trim();
+      const [existingDept] = await this.pool.query<RowDataPacket[]>(
+        `SELECT id, name, is_active FROM departments WHERE LOWER(name) = LOWER(?) LIMIT 1`,
+        [cleanNewDept],
+      );
+      if (existingDept[0]) {
+        resolvedDeptId = Number(existingDept[0].id);
+        resolvedDeptName = String(existingDept[0].name);
+        if (Number(existingDept[0].is_active) === 0) {
+          await this.pool.execute(`UPDATE departments SET is_active = 1 WHERE id = ?`, [resolvedDeptId]);
+        }
+      } else {
+        const baseCode = toDepartmentCode(cleanNewDept);
+        let uniqueCode = baseCode;
+        let suffix = 2;
+        while (true) {
+          const [dupCode] = await this.pool.query<RowDataPacket[]>(
+            `SELECT id FROM departments WHERE UPPER(code) = UPPER(?) LIMIT 1`,
+            [uniqueCode],
+          );
+          if (dupCode.length === 0) break;
+          const suffixStr = `_${suffix}`;
+          uniqueCode = `${baseCode.slice(0, 50 - suffixStr.length)}${suffixStr}`;
+          suffix++;
+        }
+        const [deptIns] = await this.pool.execute<ResultSetHeader>(
+          `INSERT INTO departments (code, name, color, is_active, sort_order) VALUES (?, ?, NULL, 1, 100)`,
+          [uniqueCode, cleanNewDept],
+        );
+        resolvedDeptId = Number(deptIns.insertId);
+        resolvedDeptName = cleanNewDept;
+      }
+    } else if (dto.departmentId !== undefined) {
+      if (dto.departmentId === null) {
+        resolvedDeptId = null;
+        resolvedDeptName = null;
+      } else {
+        const [deptRows] = await this.pool.query<RowDataPacket[]>(
+          `SELECT id, name FROM departments WHERE id = ? LIMIT 1`,
+          [dto.departmentId],
+        );
+        if (!deptRows[0]) {
+          throw ApiError.badRequest('Selected department does not exist.');
+        }
+        resolvedDeptId = Number(deptRows[0].id);
+        resolvedDeptName = String(deptRows[0].name);
+      }
+    } else if (dto.department !== undefined) {
+      const cleanDept = dto.department?.trim() || null;
+      if (!cleanDept) {
+        resolvedDeptId = null;
+        resolvedDeptName = null;
+      } else {
+        const [deptRows] = await this.pool.query<RowDataPacket[]>(
+          `SELECT id, name FROM departments WHERE LOWER(name) = LOWER(?) LIMIT 1`,
+          [cleanDept],
+        );
+        if (deptRows[0]) {
+          resolvedDeptId = Number(deptRows[0].id);
+          resolvedDeptName = String(deptRows[0].name);
+        } else {
+          resolvedDeptId = null;
+          resolvedDeptName = cleanDept;
+        }
+      }
+    }
+
+    if (resolvedDeptId !== undefined || resolvedDeptName !== undefined) {
+      empUpdates.push(`department_id = ?`, `department = ?`);
+      empValues.push(resolvedDeptId ?? null, resolvedDeptName ?? null);
+    }
+
+    let resolvedRoleId: number | null | undefined = undefined;
+    let resolvedRoleCode: string | null | undefined = undefined;
+    if (dto.roleId !== undefined) {
+      if (dto.roleId === null) {
+        resolvedRoleId = null;
+        resolvedRoleCode = null;
+      } else {
+        const [roleRows] = await this.pool.query<RowDataPacket[]>(
+          `SELECT id, code FROM roles WHERE id = ? LIMIT 1`,
+          [dto.roleId],
+        );
+        if (!roleRows[0]) {
+          throw ApiError.badRequest('Selected portal role does not exist.');
+        }
+        resolvedRoleId = Number(roleRows[0].id);
+        resolvedRoleCode = String(roleRows[0].code);
+      }
+      empUpdates.push(`role_id = ?`);
+      empValues.push(resolvedRoleId);
+    }
+
+    // Ensure department_roles maps the employee's department + role if both are known
+    const effectiveDeptId = resolvedDeptId !== undefined ? resolvedDeptId : null;
+    if (effectiveDeptId && resolvedRoleId) {
+      await this.pool.execute(
+        `INSERT INTO department_roles (department_id, role_id, is_active, sort_order)
+         VALUES (?, ?, 1, 100)
+         ON DUPLICATE KEY UPDATE is_active = 1`,
+        [effectiveDeptId, resolvedRoleId],
+      );
     }
     if (dto.email !== undefined) {
       empUpdates.push(`work_email = ?`);
@@ -752,6 +871,14 @@ export class ProfileRepository implements IProfileRepository {
         adminUpdates.push(`account_no = ?`);
         adminValues.push(dto.accountNo?.trim() || null);
       }
+      if (resolvedDeptId !== undefined) {
+        adminUpdates.push(`department_id = ?`);
+        adminValues.push(resolvedDeptId);
+      }
+      if (resolvedRoleId !== undefined) {
+        adminUpdates.push(`role_id = ?`, `role = ?`);
+        adminValues.push(resolvedRoleId, resolvedRoleCode ?? null);
+      }
 
       if (adminUpdates.length > 0) {
         adminUpdates.push(`updated_at = NOW()`);
@@ -857,6 +984,12 @@ async updateEmploymentType(employeeId: number, employmentType: string): Promise<
       workEmail: row.work_email,
       designation: row.designation,
       department: row.department,
+      departmentId: row.department_id != null ? Number(row.department_id) : null,
+      departmentCode: row.department_code ?? null,
+      departmentColor: row.department_color ?? null,
+      roleId: row.role_id != null ? Number(row.role_id) : null,
+      portalRoleCode: row.portal_role_code ?? null,
+      portalRoleName: row.portal_role_name ?? null,
       employmentType: (() => {
         const raw = ((row.employment_type as string) || "").toLowerCase();
         if (raw.includes("contract") || Boolean(row.designation && row.designation.toLowerCase().includes("contract")) || Boolean(row.department && row.department.toLowerCase().includes("contract"))) return "Contractor";

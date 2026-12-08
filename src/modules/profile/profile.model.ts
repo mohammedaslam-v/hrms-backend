@@ -55,6 +55,9 @@ export interface UpdatePersonalDetailsDto {
   fullName?: string | null;
   designation?: string | null;
   department?: string | null;
+  departmentId?: number | null;
+  newDepartmentName?: string | null;
+  roleId?: number | null;
   email?: string | null;
   mobile?: string | null;
   dateOfBirth?: string | null;
@@ -179,6 +182,12 @@ export interface ProfileRecord {
   workEmail: string;
   designation: string | null;
   department: string | null;
+  departmentId: number | null;
+  departmentCode: string | null;
+  departmentColor: string | null;
+  roleId: number | null;
+  portalRoleCode: string | null;
+  portalRoleName: string | null;
   employmentType: string;
   isContractor: boolean;
   workMode: WorkMode;
@@ -269,6 +278,12 @@ export interface ProfileView {
   workEmail: string;
   designation: string | null;
   department: string | null;
+  departmentId: number | null;
+  departmentCode: string | null;
+  departmentColor: string | null;
+  roleId: number | null;
+  portalRoleCode: string | null;
+  portalRoleName: string | null;
   employmentType: string;
   isContractor: boolean;
   workMode: WorkMode;

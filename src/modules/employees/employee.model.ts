@@ -46,6 +46,9 @@ export interface CreateEmployeeRequestDto {
   employeeCode?: string;
   title?: string;
   department?: string;
+  departmentId?: number | null;
+  newDepartmentName?: string | null;
+  roleId?: number | null;
   managerId?: number | null;
   dateOfJoining: string;
   dateOfLeaving?: string | null;
@@ -96,11 +99,38 @@ export interface ManagerOption {
   name: string;
   employeeCode: string;
   department: string | null;
+  departmentId?: number | null;
   designation: string | null;
+}
+
+export interface DepartmentMetaOption {
+  id: number;
+  code: string;
+  name: string;
+  color: string | null;
+}
+
+export interface RoleMetaOption {
+  id: number;
+  code: string;
+  name: string;
+  isAccessLevel: boolean;
+}
+
+export interface DepartmentRoleMetaOption {
+  id: number;
+  departmentId: number;
+  roleId: number;
+  roleCode: string;
+  roleName: string;
+  isAccessLevel: boolean;
 }
 
 export interface EmployeeMetaDto {
   departments: string[];
+  departmentOptions: DepartmentMetaOption[];
+  roles: RoleMetaOption[];
+  departmentRoles: DepartmentRoleMetaOption[];
   managers: ManagerOption[];
   workStates: string[];
   workModes: string[];

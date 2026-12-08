@@ -8,6 +8,7 @@ export interface RawEmployeeRow {
   phone: string | null;
   designation: string | null;
   department: string | null;
+  department_id?: number | null;
   date_of_joining: string;
   date_of_leaving: string | null;
   gender?: string | null;

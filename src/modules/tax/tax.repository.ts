@@ -47,10 +47,12 @@ export class TaxRepository implements ITaxRepository {
 
   async findEmployeeMeta(employeeId: number): Promise<EmployeeTaxMeta | null> {
     const [rows] = await this.pool.execute<EmpRow[]>(
-      `SELECT id, employee_code, full_name, designation, department,
-              pan, date_of_joining, employment_type
-         FROM hrms_employees
-        WHERE id = ?`,
+      `SELECT e.id, e.employee_code, e.full_name, e.designation,
+              COALESCE(d.name, e.department) AS department,
+              e.pan, e.date_of_joining, e.employment_type
+         FROM hrms_employees e
+         LEFT JOIN departments d ON d.id = e.department_id
+        WHERE e.id = ?`,
       [employeeId],
     );
     const r = rows[0];
@@ -65,11 +67,13 @@ export class TaxRepository implements ITaxRepository {
    */
   async findAllEmployeeMeta(): Promise<EmployeeTaxMeta[]> {
     const [rows] = await this.pool.query<EmpRow[]>(
-      `SELECT id, employee_code, full_name, designation, department,
-              pan, date_of_joining, employment_type
-         FROM hrms_employees
-        WHERE date_of_leaving IS NULL OR date_of_leaving >= CURDATE()
-        ORDER BY full_name ASC`,
+      `SELECT e.id, e.employee_code, e.full_name, e.designation,
+              COALESCE(d.name, e.department) AS department,
+              e.pan, e.date_of_joining, e.employment_type
+         FROM hrms_employees e
+         LEFT JOIN departments d ON d.id = e.department_id
+        WHERE e.date_of_leaving IS NULL OR e.date_of_leaving >= CURDATE()
+        ORDER BY e.full_name ASC`,
     );
     return rows.map(TaxRepository.toMeta);
   }

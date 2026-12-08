@@ -28,6 +28,7 @@ export class ReportsController {
       const to = req.query.to as string | undefined;
       const state = req.query.state as string | undefined;
       const department = req.query.department as string | undefined;
+      const departmentId = req.query.departmentId ? Number(req.query.departmentId) : undefined;
       const employeeId = req.query.employeeId as string | undefined;
 
       const actorId = (req as AuthenticatedRequest).employeeId || (req as any).user?.id || 1;
@@ -42,6 +43,7 @@ export class ReportsController {
         to,
         state,
         department,
+        departmentId: Number.isInteger(departmentId) && (departmentId as number) > 0 ? departmentId : undefined,
         employeeId,
       };
       const report = await this.reportsService.generateReport(filter, actorId);
@@ -64,6 +66,7 @@ export class ReportsController {
       const to = req.query.to as string | undefined;
       const state = req.query.state as string | undefined;
       const department = req.query.department as string | undefined;
+      const departmentId = req.query.departmentId ? Number(req.query.departmentId) : undefined;
       const employeeId = req.query.employeeId as string | undefined;
       // The screen's search box, so the download matches the table.
       const search = req.query.search as string | undefined;
@@ -80,6 +83,7 @@ export class ReportsController {
         to,
         state,
         department,
+        departmentId: Number.isInteger(departmentId) && (departmentId as number) > 0 ? departmentId : undefined,
         employeeId,
         search,
       };
@@ -119,7 +123,7 @@ export class ReportsController {
     failure: string,
     load: (
       viewerId: number,
-      options: { from: string; to: string; employeeIds: number[]; department?: string },
+      options: { from: string; to: string; employeeIds: number[]; department?: string; departmentId?: number },
     ) => Promise<unknown>,
   ): Promise<void> {
     try {
@@ -140,8 +144,10 @@ export class ReportsController {
         .map((v) => Number(v))
         .filter((n) => Number.isInteger(n) && n > 0);
       const department = req.query.department ? String(req.query.department) : undefined;
+      const rawDeptId = req.query.departmentId ? Number(req.query.departmentId) : undefined;
+      const departmentId = Number.isInteger(rawDeptId) && (rawDeptId as number) > 0 ? rawDeptId : undefined;
 
-      const data = await load(viewerId, { from, to, employeeIds, department });
+      const data = await load(viewerId, { from, to, employeeIds, department, departmentId });
       res.json({ success: true, data });
     } catch (err: any) {
       const status = err.statusCode || 500;

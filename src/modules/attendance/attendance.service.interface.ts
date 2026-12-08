@@ -90,6 +90,7 @@ export interface IAttendanceService {
       to: string;
       employeeId?: number;
       department?: string;
+      departmentId?: number;
       status?: string;
     },
   ): Promise<AttendanceRangeDto>;
@@ -99,6 +100,7 @@ export interface IAttendanceService {
       from: string;
       to: string;
       department?: string;
+      departmentId?: number;
     },
   ): Promise<PunctualitySummaryDto>;
 }

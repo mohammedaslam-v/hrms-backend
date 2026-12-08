@@ -66,6 +66,7 @@ export interface ReportFilterDto {
   to?: string;
   state?: string;
   department?: string;
+  departmentId?: number;
   employeeId?: number | string;
   /**
    * The screen's search box, passed through so a download matches what the

@@ -54,7 +54,8 @@ export class ReportsRepository implements IReportsRepository {
       e.work_email,
       e.phone,
       e.designation,
-      e.department,
+      e.department_id,
+      COALESCE(d.name, e.department) AS department,
       e.date_of_joining,
       e.date_of_leaving,
       ${genderSql},
@@ -93,6 +94,7 @@ export class ReportsRepository implements IReportsRepository {
     let sql = `
       SELECT ${selectFields}
         FROM hrms_employees e
+        LEFT JOIN departments d ON d.id = e.department_id
         LEFT JOIN hrms_employees m ON m.id = e.manager_id
        WHERE e.deleted_at IS NULL
          AND (e.date_of_leaving IS NULL OR e.date_of_leaving > CURRENT_DATE())
@@ -109,8 +111,14 @@ export class ReportsRepository implements IReportsRepository {
     }
 
     if (department && department !== 'ALL') {
-      sql += ' AND e.department = ?';
-      params.push(department);
+      const deptId = Number(department);
+      if (Number.isInteger(deptId) && deptId > 0 && String(deptId) === String(department).trim()) {
+        sql += ' AND e.department_id = ?';
+        params.push(deptId);
+      } else {
+        sql += ' AND COALESCE(d.name, e.department) = ?';
+        params.push(department);
+      }
     }
     sql += ' ORDER BY e.id ASC';
 
@@ -136,6 +144,7 @@ export class ReportsRepository implements IReportsRepository {
     const [rows] = await this.pool.query<RowDataPacket[]>(`
       SELECT ${selectFields}
         FROM hrms_employees e
+        LEFT JOIN departments d ON d.id = e.department_id
         LEFT JOIN hrms_employees m ON m.id = e.manager_id
        WHERE e.deleted_at IS NULL
        ORDER BY e.id ASC
@@ -145,9 +154,11 @@ export class ReportsRepository implements IReportsRepository {
 
   async findIdentities(): Promise<IdentityRow[]> {
     const [rows] = await this.pool.query<RowDataPacket[]>(`
-      SELECT e.id, e.employee_code, e.full_name, e.designation, e.department, e.manager_id,
+      SELECT e.id, e.employee_code, e.full_name, e.designation,
+             COALESCE(d.name, e.department) AS department, e.manager_id,
              m.full_name AS manager_name
         FROM hrms_employees e
+        LEFT JOIN departments d ON d.id = e.department_id
         LEFT JOIN hrms_employees m ON m.id = e.manager_id
     `);
     return rows.map((r) => ({
@@ -190,7 +201,7 @@ export class ReportsRepository implements IReportsRepository {
              l.employee_id,
              e.employee_code,
              e.full_name AS employee_name,
-             e.department,
+             COALESCE(d.name, e.department) AS department,
              e.work_state,
              e.date_of_joining,
              l.principal,
@@ -202,6 +213,7 @@ export class ReportsRepository implements IReportsRepository {
              l.disbursed_at
         FROM hrms_employee_loans l
         JOIN hrms_employees e ON e.id = l.employee_id
+        LEFT JOIN departments d ON d.id = e.department_id
        ORDER BY l.id ASC
     `);
     return rows as RawLoanRow[];
@@ -213,14 +225,21 @@ export class ReportsRepository implements IReportsRepository {
     let sql = `
       SELECT ${selectFields}
         FROM hrms_employees e
+        LEFT JOIN departments d ON d.id = e.department_id
         LEFT JOIN hrms_employees m ON m.id = e.manager_id
        WHERE e.deleted_at IS NULL
          AND e.date_of_joining >= ?
          AND e.date_of_joining <= ?
     `;
     if (department && department !== 'ALL') {
-      sql += ' AND e.department = ?';
-      params.push(department);
+      const deptId = Number(department);
+      if (Number.isInteger(deptId) && deptId > 0 && String(deptId) === String(department).trim()) {
+        sql += ' AND e.department_id = ?';
+        params.push(deptId);
+      } else {
+        sql += ' AND COALESCE(d.name, e.department) = ?';
+        params.push(department);
+      }
     }
     sql += ' ORDER BY e.date_of_joining DESC';
 
@@ -234,6 +253,7 @@ export class ReportsRepository implements IReportsRepository {
     let sql = `
       SELECT ${selectFields}
         FROM hrms_employees e
+        LEFT JOIN departments d ON d.id = e.department_id
         LEFT JOIN hrms_employees m ON m.id = e.manager_id
        WHERE e.deleted_at IS NULL
          AND (
@@ -244,8 +264,14 @@ export class ReportsRepository implements IReportsRepository {
          )
     `;
     if (department && department !== 'ALL') {
-      sql += ' AND e.department = ?';
-      params.push(department);
+      const deptId = Number(department);
+      if (Number.isInteger(deptId) && deptId > 0 && String(deptId) === String(department).trim()) {
+        sql += ' AND e.department_id = ?';
+        params.push(deptId);
+      } else {
+        sql += ' AND COALESCE(d.name, e.department) = ?';
+        params.push(department);
+      }
     }
     sql += ' ORDER BY COALESCE(e.last_working_day, e.date_of_leaving, e.resignation_date) DESC';
 

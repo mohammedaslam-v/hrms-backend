@@ -251,8 +251,8 @@ export function buildBoard(input: BoardInput): PresenceBoard {
         adminId: u.admin_id,
         name: u.name,
         subtitle: u.role || null,
-        team: u.role || null,
-        department: null,
+        team: u.role || u.department || null,
+        department: u.department ?? null,
         shiftStart: null,
         leave: null,
         // No HRMS record means no shift: shown only while active.

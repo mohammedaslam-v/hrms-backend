@@ -62,7 +62,8 @@ interface SumRow extends RowDataPacket {
 const REQUEST_COLUMNS = `l.id, l.employee_id, l.ref, l.leave_type, l.from_date, l.to_date,
   l.days, l.unpaid_days, l.is_half_day, l.half_day_session,
   l.status, l.reason, l.applied_on, l.decision_note, d.full_name AS decided_by_name,
-  e.full_name AS employee_name, e.employee_code, e.designation, e.department, e.manager_id,
+  e.full_name AS employee_name, e.employee_code, e.designation,
+  COALESCE(dep.name, e.department) AS department, e.manager_id,
   m.full_name AS direct_manager_name, m.manager_id AS grand_manager_id, gm.full_name AS grand_manager_name`;
 
 const mapRequest = (row: RequestRow): StoredLeaveRequest => ({
@@ -199,6 +200,7 @@ export class LeaveRepository implements ILeaveRepository {
       `SELECT ${REQUEST_COLUMNS}
          FROM hrms_leave_requests l
          LEFT JOIN hrms_employees e ON e.id = l.employee_id
+         LEFT JOIN departments dep ON dep.id = e.department_id
          LEFT JOIN hrms_employees d ON d.id = l.decided_by
          LEFT JOIN hrms_employees m ON m.id = e.manager_id
          LEFT JOIN hrms_employees gm ON gm.id = m.manager_id
@@ -226,6 +228,7 @@ export class LeaveRepository implements ILeaveRepository {
       `SELECT ${REQUEST_COLUMNS}
          FROM hrms_leave_requests l
          LEFT JOIN hrms_employees e ON e.id = l.employee_id
+         LEFT JOIN departments dep ON dep.id = e.department_id
          LEFT JOIN hrms_employees d ON d.id = l.decided_by
          LEFT JOIN hrms_employees m ON m.id = e.manager_id
          LEFT JOIN hrms_employees gm ON gm.id = m.manager_id
@@ -248,6 +251,7 @@ export class LeaveRepository implements ILeaveRepository {
       `SELECT ${REQUEST_COLUMNS}
          FROM hrms_leave_requests l
          LEFT JOIN hrms_employees e ON e.id = l.employee_id
+         LEFT JOIN departments dep ON dep.id = e.department_id
          LEFT JOIN hrms_employees d ON d.id = l.decided_by
          LEFT JOIN hrms_employees m ON m.id = e.manager_id
          LEFT JOIN hrms_employees gm ON gm.id = m.manager_id
@@ -441,6 +445,7 @@ export class LeaveRepository implements ILeaveRepository {
       `SELECT ${REQUEST_COLUMNS}
          FROM hrms_leave_requests l
          LEFT JOIN hrms_employees e ON e.id = l.employee_id
+         LEFT JOIN departments dep ON dep.id = e.department_id
          LEFT JOIN hrms_employees d ON d.id = l.decided_by
          LEFT JOIN hrms_employees m ON m.id = e.manager_id
          LEFT JOIN hrms_employees gm ON gm.id = m.manager_id
@@ -568,6 +573,7 @@ export class LeaveRepository implements ILeaveRepository {
       `SELECT ${REQUEST_COLUMNS}
          FROM hrms_leave_requests l
          LEFT JOIN hrms_employees e ON e.id = l.employee_id
+         LEFT JOIN departments dep ON dep.id = e.department_id
          LEFT JOIN hrms_employees d ON d.id = l.decided_by
          LEFT JOIN hrms_employees m ON m.id = e.manager_id
          LEFT JOIN hrms_employees gm ON gm.id = m.manager_id
@@ -598,6 +604,7 @@ export class LeaveRepository implements ILeaveRepository {
       `SELECT ${REQUEST_COLUMNS}
          FROM hrms_leave_requests l
          LEFT JOIN hrms_employees e ON e.id = l.employee_id
+         LEFT JOIN departments dep ON dep.id = e.department_id
          LEFT JOIN hrms_employees d ON d.id = l.decided_by
          LEFT JOIN hrms_employees m ON m.id = e.manager_id
          LEFT JOIN hrms_employees gm ON gm.id = m.manager_id
@@ -656,10 +663,11 @@ export class LeaveRepository implements ILeaveRepository {
     }
 
     const [rows] = await this.pool.query<OnLeaveRow[]>(
-      `SELECT l.employee_id, e.full_name, e.employee_code, e.department, e.designation,
+      `SELECT l.employee_id, e.full_name, e.employee_code, COALESCE(dep.name, e.department) AS department, e.designation,
               l.leave_type, l.from_date, l.to_date, l.is_half_day, l.half_day_session
          FROM hrms_leave_requests l
          JOIN hrms_employees e ON e.id = l.employee_id
+         LEFT JOIN departments dep ON dep.id = e.department_id
         WHERE l.status = 'Approved'
           AND ? BETWEEN l.from_date AND l.to_date
         ORDER BY e.full_name ASC`,

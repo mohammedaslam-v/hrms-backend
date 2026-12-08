@@ -1376,6 +1376,7 @@ export class AttendanceService implements IAttendanceService {
       to: string;
       employeeId?: number;
       department?: string;
+      departmentId?: number;
       status?: string;
     },
   ): Promise<AttendanceRangeDto> {
@@ -1386,7 +1387,7 @@ export class AttendanceService implements IAttendanceService {
       throw ApiError.forbidden('Attendance & activity is for managers and admins.');
     }
 
-    const { from, to, employeeId, department, status } = options;
+    const { from, to, employeeId, department, departmentId, status } = options;
     if (to < from) throw ApiError.badRequest('End date must not be before start date.');
 
     const now = await this.attendanceRepository.now();
@@ -1398,7 +1399,9 @@ export class AttendanceService implements IAttendanceService {
     if (employeeId) {
       roster = roster.filter((m) => m.id === employeeId);
     }
-    if (department) {
+    if (departmentId) {
+      roster = roster.filter((m) => m.departmentId === departmentId);
+    } else if (department) {
       roster = roster.filter((m) => m.department === department);
     }
 
@@ -1495,6 +1498,7 @@ export class AttendanceService implements IAttendanceService {
       from: string;
       to: string;
       department?: string;
+      departmentId?: number;
     },
   ): Promise<PunctualitySummaryDto> {
     const viewer = await this.authService.getCurrentEmployee(viewerId);
@@ -1504,7 +1508,7 @@ export class AttendanceService implements IAttendanceService {
       throw ApiError.forbidden('Attendance & activity is for managers and admins.');
     }
 
-    const { from, to, department } = options;
+    const { from, to, department, departmentId } = options;
     if (to < from) throw ApiError.badRequest('End date must not be before start date.');
 
     const now = await this.attendanceRepository.now();
@@ -1513,7 +1517,9 @@ export class AttendanceService implements IAttendanceService {
       includeLeavers: false,
     });
 
-    if (department) {
+    if (departmentId) {
+      roster = roster.filter((m) => m.departmentId === departmentId);
+    } else if (department) {
       roster = roster.filter((m) => m.department === department);
     }
 

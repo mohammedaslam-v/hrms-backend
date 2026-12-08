@@ -333,9 +333,10 @@ export class PresenceRepository implements IPresenceRepository {
 
   async findUnlinkedSeen(days: number): Promise<UnlinkedPresenceRow[]> {
     const [rows] = await this.pool.query<RowDataPacket[]>(
-      `SELECT ${PresenceRepository.LATEST_COLUMNS}, a.name, a.role
+      `SELECT ${PresenceRepository.LATEST_COLUMNS}, a.name, a.role, d.name AS department
          FROM admin_panel_presence p
          JOIN admins a ON a.id = p.admin_id AND a.deleted_at IS NULL
+         LEFT JOIN departments d ON d.id = a.department_id
         WHERE p.last_seen_at >= NOW() - INTERVAL ? DAY
           AND NOT EXISTS (SELECT 1 FROM hrms_employees e WHERE e.admin_id = p.admin_id)
         ORDER BY p.last_seen_at DESC
@@ -346,6 +347,7 @@ export class PresenceRepository implements IPresenceRepository {
       ...PresenceRepository.toLatest(r),
       name: String(r.name ?? ''),
       role: String(r.role ?? ''),
+      department: r.department ? String(r.department) : null,
     }));
   }
 

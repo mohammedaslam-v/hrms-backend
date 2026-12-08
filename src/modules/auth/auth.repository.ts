@@ -52,6 +52,11 @@ interface ProfileRow extends RowDataPacket {
   full_name: string;
   work_email: string;
   department: string | null;
+  department_id: number | null;
+  department_code: string | null;
+  department_color: string | null;
+  role_id: number | null;
+  portal_role_code: string | null;
   designation: string | null;
   date_of_joining: string;
 }
@@ -261,9 +266,19 @@ export class AuthRepository implements IAuthRepository {
     employeeId: number,
   ): Promise<Omit<AuthenticatedEmployee, 'tiers' | 'defaultTier'> | null> {
     const [rows] = await this.pool.execute<ProfileRow[]>(
-      `SELECT id, employee_code, full_name, work_email, department, designation, date_of_joining
-         FROM hrms_employees
-        WHERE id = ?`,
+      `SELECT e.id, e.employee_code, e.full_name, e.work_email,
+              e.department_id,
+              COALESCE(d.name, e.department) AS department,
+              d.code AS department_code,
+              d.color AS department_color,
+              COALESCE(e.role_id, a.role_id) AS role_id,
+              r.code AS portal_role_code,
+              e.designation, e.date_of_joining
+         FROM hrms_employees e
+         LEFT JOIN departments d ON d.id = e.department_id
+         LEFT JOIN admins a ON a.id = e.admin_id AND a.deleted_at IS NULL
+         LEFT JOIN roles r ON r.id = COALESCE(e.role_id, a.role_id)
+        WHERE e.id = ?`,
       [employeeId],
     );
 
@@ -276,6 +291,11 @@ export class AuthRepository implements IAuthRepository {
       fullName: row.full_name,
       workEmail: row.work_email,
       department: row.department,
+      departmentId: row.department_id != null ? Number(row.department_id) : null,
+      departmentCode: row.department_code ?? null,
+      departmentColor: row.department_color ?? null,
+      roleId: row.role_id != null ? Number(row.role_id) : null,
+      portalRoleCode: row.portal_role_code ?? null,
       designation: row.designation,
       dateOfJoining: row.date_of_joining,
     };

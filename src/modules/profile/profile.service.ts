@@ -484,6 +484,9 @@ export class ProfileService implements IProfileService {
       delete dto.fullName;
       delete dto.designation;
       delete dto.department;
+      delete dto.departmentId;
+      delete dto.newDepartmentName;
+      delete dto.roleId;
       delete dto.shiftStart;
       delete dto.shiftEnd;
       delete dto.weeklyOff;
@@ -715,6 +718,12 @@ async updateEmploymentType(
       workEmail: record.workEmail,
       designation: record.designation,
       department: record.department,
+      departmentId: record.departmentId,
+      departmentCode: record.departmentCode,
+      departmentColor: record.departmentColor,
+      roleId: record.roleId,
+      portalRoleCode: record.portalRoleCode,
+      portalRoleName: record.portalRoleName,
       employmentType: record.employmentType,
       isContractor: record.isContractor,
       workMode: record.workMode,

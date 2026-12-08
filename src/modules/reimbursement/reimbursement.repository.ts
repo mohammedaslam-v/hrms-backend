@@ -115,7 +115,8 @@ export class ReimbursementRepository implements IReimbursementRepository {
     }
 
     const sql = `
-      SELECT r.id, r.ref, r.employee_id, e.full_name as employee_name, e.employee_code, e.department,
+      SELECT r.id, r.ref, r.employee_id, e.full_name as employee_name, e.employee_code,
+             COALESCE(dep.name, e.department) AS department,
              r.category, r.title, r.description,
              DATE_FORMAT(r.expense_date, '%Y-%m-%d') as expense_date,
              r.claim_amount, r.approved_amount,
@@ -129,6 +130,7 @@ export class ReimbursementRepository implements IReimbursementRepository {
              DATE_FORMAT(r.updated_at, '%Y-%m-%d %H:%i') as updated_at
         FROM hrms_reimbursement_requests r
         JOIN hrms_employees e ON r.employee_id = e.id
+        LEFT JOIN departments dep ON dep.id = e.department_id
         LEFT JOIN hrms_employees d ON r.decided_by = d.id
        ${whereClause}
        ORDER BY FIELD(r.status, 'Pending', 'Approved', 'Paid', 'Rejected', 'Cancelled'), r.id DESC
@@ -139,7 +141,8 @@ export class ReimbursementRepository implements IReimbursementRepository {
 
   async findById(id: number): Promise<ReimbursementRowDetails | null> {
     const sql = `
-      SELECT r.id, r.ref, r.employee_id, e.full_name as employee_name, e.employee_code, e.department,
+      SELECT r.id, r.ref, r.employee_id, e.full_name as employee_name, e.employee_code,
+             COALESCE(dep.name, e.department) AS department,
              r.category, r.title, r.description,
              DATE_FORMAT(r.expense_date, '%Y-%m-%d') as expense_date,
              r.claim_amount, r.approved_amount,
@@ -154,6 +157,7 @@ export class ReimbursementRepository implements IReimbursementRepository {
              DATE_FORMAT(r.updated_at, '%Y-%m-%d %H:%i') as updated_at
         FROM hrms_reimbursement_requests r
         JOIN hrms_employees e ON r.employee_id = e.id
+        LEFT JOIN departments dep ON dep.id = e.department_id
         LEFT JOIN hrms_employees d ON r.decided_by = d.id
        WHERE r.id = ?
     `;

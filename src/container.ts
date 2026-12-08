@@ -126,6 +126,11 @@ import { InternalPresenceController } from './modules/internal/internal-presence
 import { FieldCipher, IFieldCipher } from './shared/field-cipher';
 import { InternalCompensationController } from './modules/internal/internal-compensation.controller';
 import { InternalCompensationRepository } from './modules/internal/internal-compensation.repository';
+import { IDepartmentsRepository } from './modules/departments/departments.repository.interface';
+import { DepartmentsRepository } from './modules/departments/departments.repository';
+import { IDepartmentsService } from './modules/departments/departments.service.interface';
+import { DepartmentsService } from './modules/departments/departments.service';
+import { DepartmentsController } from './modules/departments/departments.controller';
 
 
 export const createContainer = () => {
@@ -267,6 +272,10 @@ export const createContainer = () => {
   const employeeService: IEmployeeService = new EmployeeService(employeeRepository, authService);
   const employeeController = new EmployeeController(employeeService);
 
+  const departmentsRepository: IDepartmentsRepository = new DepartmentsRepository(pool);
+  const departmentsService: IDepartmentsService = new DepartmentsService(departmentsRepository, authService);
+  const departmentsController = new DepartmentsController(departmentsService);
+
   const reimbursementRepository: IReimbursementRepository = new ReimbursementRepository(pool);
   const reimbursementService: IReimbursementService = new ReimbursementService(
     reimbursementRepository,
@@ -392,6 +401,7 @@ export const createContainer = () => {
     payrollController,
     reportsController,
     companyPolicyController,
+    departmentsController,
     presenceController,
     presenceTrackerController,
     workActivityController,
@@ -401,6 +411,7 @@ export const createContainer = () => {
     productivityController,
     productivityService,
     companyPolicyService,
+    departmentsService,
     reportsService,
     payoutService,
     payrollService,

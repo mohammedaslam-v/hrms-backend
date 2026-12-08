@@ -83,9 +83,10 @@ export class LoanRepository implements ILoanRepository {
       SELECT l.id, l.employee_id, l.purpose, l.principal, l.emi, l.interest_rate,
              l.start_month, l.tenure_months, l.status, l.closed_at, l.closed_by,
              l.closed_reason, l.created_by, l.created_at,
-             e.full_name AS employee_name, e.employee_code, e.department, e.designation
+             e.full_name AS employee_name, e.employee_code, COALESCE(d.name, e.department) AS department, e.designation
         FROM hrms_employee_loans l
         JOIN hrms_employees e ON e.id = l.employee_id
+        LEFT JOIN departments d ON d.id = e.department_id
     `;
     const params: (string | number)[] = [];
 
@@ -150,13 +151,14 @@ export class LoanRepository implements ILoanRepository {
 
   async findActiveEmployeesWithLoanStatus(): Promise<EligibleEmployee[]> {
     const [rows] = await this.pool.query<RowDataPacket[]>(`
-      SELECT e.id, e.full_name AS name, e.employee_code, e.department,
+      SELECT e.id, e.full_name AS name, e.employee_code, COALESCE(d.name, e.department) AS department,
              COUNT(al.id) AS active_loans_count
         FROM hrms_employees e
+        LEFT JOIN departments d ON d.id = e.department_id
         LEFT JOIN hrms_employee_loans al ON al.employee_id = e.id AND al.status = 'active'
        WHERE (e.date_of_leaving IS NULL OR e.date_of_leaving >= CURDATE())
          AND (e.deleted_at IS NULL)
-       GROUP BY e.id, e.full_name, e.employee_code, e.department
+       GROUP BY e.id, e.full_name, e.employee_code, COALESCE(d.name, e.department)
        ORDER BY e.full_name
     `);
 

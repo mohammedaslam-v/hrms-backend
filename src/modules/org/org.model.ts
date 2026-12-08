@@ -18,6 +18,12 @@ export interface TeamMember {
  */
 export interface RosterMember extends TeamMember {
   department: string | null;
+  departmentId?: number | null;
+  departmentCode?: string | null;
+  departmentColor?: string | null;
+  roleId?: number | null;
+  portalRoleCode?: string | null;
+  portalRoleName?: string | null;
   /** Resolved by a self join. Null for the people at the top. */
   managerId: number | null;
   managerName: string | null;

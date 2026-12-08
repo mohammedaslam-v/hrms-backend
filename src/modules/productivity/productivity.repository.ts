@@ -10,13 +10,17 @@ export class ProductivityRepository implements IProductivityRepository {
   async findRuledEmployees(departments: string[]): Promise<RuledEmployee[]> {
     if (departments.length === 0) return [];
     const [rows] = await this.pool.query<RowDataPacket[]>(
-      `SELECT id, admin_id, department, shift_start, shift_end, weekly_off,
-              DATE_FORMAT(date_of_joining, '%Y-%m-%d') AS date_of_joining,
-              DATE_FORMAT(date_of_leaving, '%Y-%m-%d') AS date_of_leaving
-         FROM hrms_employees
-        WHERE LOWER(TRIM(department)) IN (${placeholders(departments.length)})
-          AND employee_code NOT LIKE 'TEST-%'`,
-      departments.map((d) => d.toLowerCase()),
+      `SELECT e.id, e.admin_id, COALESCE(d.name, e.department) AS department, e.shift_start, e.shift_end, e.weekly_off,
+              DATE_FORMAT(e.date_of_joining, '%Y-%m-%d') AS date_of_joining,
+              DATE_FORMAT(e.date_of_leaving, '%Y-%m-%d') AS date_of_leaving
+         FROM hrms_employees e
+         LEFT JOIN departments d ON d.id = e.department_id
+        WHERE (
+                LOWER(TRIM(COALESCE(d.name, e.department))) IN (${placeholders(departments.length)})
+                OR UPPER(d.code) IN (${placeholders(departments.length)})
+              )
+          AND e.employee_code NOT LIKE 'TEST-%'`,
+      [...departments.map((d) => d.toLowerCase()), ...departments.map((d) => d.toUpperCase())],
     );
     return rows.map((r) => ({
       id: Number(r.id),
