@@ -20,9 +20,6 @@ import { HOURLY_PANEL_FROM, nightShiftDays } from './presence.night';
 import { IPresenceRepository } from './presence.repository.interface';
 import { IPresenceService } from './presence.service.interface';
 
-/** The "No HRMS record" group covers people seen this recently. */
-const UNLINKED_WITHIN_DAYS = 30;
-
 /** Pings from other panels: at most one write per admin per panel this often. */
 const MIN_WRITE_GAP_MS = 20 * 1000;
 /** How long "who is admin 327 / this email" is remembered. */
@@ -90,7 +87,7 @@ export class PresenceService implements IPresenceService {
   }
 
   async getCount(_viewerId: number): Promise<PresenceCount> {
-    // Null = every admin account, the same number the board shows.
+    // Null = everyone on the HRMS roster, the same people the board shows.
     return { online: await this.repository.countOnline(ONLINE_WINDOW_SECONDS, null) };
   }
 
@@ -142,13 +139,17 @@ export class PresenceService implements IPresenceService {
     const now = await this.attendanceRepository.now();
     const yesterday = addDays(now.date, -1);
 
-    const [adminOf, contextToday, contextYesterday, schedules, unlinked] = await Promise.all([
+    // The board is the HRMS roster and nothing else. An admin-panel account
+    // with no HRMS record is not listed and not counted (Sajan, 9 Dec 2026):
+    // the board's shifts, leave and weekly offs all come from HRMS, so the
+    // only honest headcount is HRMS's own. Adding the person to HRMS is what
+    // puts them on the board.
+    const [adminOf, contextToday, contextYesterday, schedules] = await Promise.all([
       this.repository.findAdminIdMap(ids),
       this.attendanceRepository.findDayContextFor(ids, now.date),
       this.attendanceRepository.findDayContextFor(ids, yesterday),
       // Weekly offs, so the Active tab can leave out people not expected today.
       this.attendanceRepository.findSchedulesFor(ids),
-      this.repository.findUnlinkedSeen(UNLINKED_WITHIN_DAYS),
     ]);
     const adminIds = [...new Set(adminOf.values())];
 
@@ -156,7 +157,7 @@ export class PresenceService implements IPresenceService {
       this.repository.findLatestForMany(adminIds),
       this.repository.findAdminRoles(adminIds),
       // Today and yesterday totals on the panel, so night shifts spanning two calendar days don't reset at midnight.
-      this.repository.findDaysForMany([...adminIds, ...unlinked.map((u) => u.admin_id)], yesterday, now.date),
+      this.repository.findDaysForMany(adminIds, yesterday, now.date),
     ]);
     const shiftDays = await this.withNightShifts(adminOf, yesterday, now.date, days, schedules);
     const activeSecondsOf = new Map<number, Map<string, number>>();
@@ -199,7 +200,6 @@ export class PresenceService implements IPresenceService {
       leaveOf: leaveTodayOf,
       leaveTodayOf,
       leaveYesterdayOf,
-      unlinked,
       activeSecondsOf,
     });
   }
@@ -207,10 +207,10 @@ export class PresenceService implements IPresenceService {
   async getOnline(viewerId: number): Promise<PresenceSummary> {
     const myAdminIds = await this.repository.findAdminIdsFor([viewerId]);
 
-    // Null means everyone — including admin-panel users with no HRMS record,
-    // so everybody sees exactly what the admin panel's header shows. The
-    // admin panel marks "(you)" from its own session; HRMS signs in by
-    // employee, so it says which admin accounts are the viewer's.
+    // Null means everyone on the HRMS roster, so everybody sees exactly what
+    // the admin panel's header shows. The admin panel marks "(you)" from its
+    // own session; HRMS signs in by employee, so it says which admin accounts
+    // are the viewer's.
     return {
       ...summarise(await this.repository.findRecent(RECENT_WINDOW_SECONDS, null)),
       viewer_admin_ids: myAdminIds,

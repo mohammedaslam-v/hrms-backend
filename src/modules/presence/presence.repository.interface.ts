@@ -4,7 +4,6 @@ import {
   LatestPresenceForAdmin,
   LatestPresenceRow,
   PresenceRow,
-  UnlinkedPresenceRow,
 } from './presence.model';
 
 /**
@@ -27,8 +26,8 @@ export interface IPresenceRepository {
   /**
    * Everyone seen within the last `withinSeconds`, newest first.
    *
-   * `adminIds` null means everyone; an array limits it to those admins (an
-   * empty array returns nothing without a query).
+   * `adminIds` null means everyone on the HRMS roster; an array limits it to
+   * those admins (an empty array returns nothing without a query).
    */
   findRecent(withinSeconds: number, adminIds: number[] | null): Promise<PresenceRow[]>;
 
@@ -53,10 +52,7 @@ export interface IPresenceRepository {
   /** Latest presence for several admins, however long ago: admin id → row. */
   findLatestForMany(adminIds: number[]): Promise<Map<number, LatestPresenceForAdmin>>;
 
-  /** Admin-panel users with no HRMS record, seen within the last `days`. */
-  findUnlinkedSeen(days: number): Promise<UnlinkedPresenceRow[]>;
-
-  /** How many of these admins (null = everyone) are online now. One COUNT. */
+  /** How many of these admins (null = everyone on the HRMS roster) are online now. One COUNT. */
   countOnline(withinSeconds: number, adminIds: number[] | null): Promise<number>;
 
   /** admins.role for these admin accounts (live ones only): admin id → role. */

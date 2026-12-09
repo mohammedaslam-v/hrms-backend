@@ -76,9 +76,6 @@ function serviceFor(tiers: AccessTier[], team: number[] = []) {
     async findLatestForMany() {
       return new Map();
     },
-    async findUnlinkedSeen() {
-      return [];
-    },
     async countOnline() {
       return 0;
     },

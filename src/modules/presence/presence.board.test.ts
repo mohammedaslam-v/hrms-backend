@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { NO_RECORD_GROUP, buildBoard, shiftNow, type BoardInput } from './presence.board';
+import { buildBoard, shiftNow, type BoardInput } from './presence.board';
 import { LatestPresenceRow } from './presence.model';
 
 const seen = (secondsAgo: number, over: Partial<LatestPresenceRow> = {}): LatestPresenceRow => ({
@@ -31,7 +31,6 @@ const input = (over: Partial<BoardInput> = {}): BoardInput => ({
     [103, seen(30)],
   ]),
   leaveOf: new Map([[5, { type: 'Earned', isHalfDay: false }]]),
-  unlinked: [],
   now: new Date('2026-10-18T06:00:00Z'),
   ...over,
 });
@@ -70,15 +69,10 @@ test('the viewer is marked; never-linked employees still appear', () => {
   assert.equal(people.find((p) => p.employeeId === 4)?.adminId, null);
 });
 
-test('no-record admins go last, in their own group', () => {
-  const b = buildBoard(input({
-    unlinked: [{ ...seen(10), admin_id: 900, name: 'Ops Desk', role: 'CSR' }],
-  }));
-  const last = b.groups[b.groups.length - 1];
-  assert.equal(last.key, NO_RECORD_GROUP);
-  assert.equal(last.shiftStart, null);
-  assert.equal(last.people[0].subtitle, 'CSR');
-  assert.equal(b.counts.online, 3);
+test('the board is the roster alone: the people count is the members given, no extra group', () => {
+  const b = buildBoard(input());
+  assert.equal(b.counts.people, 5);
+  assert.equal(b.groups.flatMap((g) => g.people).every((p) => p.employeeId !== null), true);
 });
 
 test('a logged-out person is not counted online', () => {

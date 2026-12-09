@@ -134,9 +134,9 @@ export interface BoardPerson {
    * new admin shows it), or the HRMS department for someone with no account.
    */
   team: string | null;
-  /** The employee's HRMS department (e.g. Sales, Operations, Tech). Null for unlinked accounts. */
+  /** The employee's HRMS department (e.g. Sales, Operations, Tech). */
   department?: string | null;
-  /** Shift start time (HH:MM), or null for unlinked accounts. */
+  /** Shift start time (HH:MM). */
   shiftStart: string | null;
   /** Approved leave today. Shown instead of the online status. */
   leave: { type: string; isHalfDay: boolean } | null;
@@ -157,7 +157,7 @@ export interface BoardPerson {
 }
 
 export interface BoardGroup {
-  /** "10:00–19:00", or "No HRMS record". */
+  /** The shift, "10:00–19:00". */
   key: string;
   label: string;
   /** Null for the no-record group. */
@@ -182,11 +182,4 @@ export interface PresenceCount {
 /** A latest-presence row for several admins at once. */
 export interface LatestPresenceForAdmin extends LatestPresenceRow {
   admin_id: number;
-}
-
-/** An admin-panel user with no HRMS record, for the "No HRMS record" group. */
-export interface UnlinkedPresenceRow extends LatestPresenceForAdmin {
-  name: string;
-  role: string;
-  department?: string | null;
 }

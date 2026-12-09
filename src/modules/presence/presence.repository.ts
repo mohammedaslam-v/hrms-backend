@@ -5,12 +5,21 @@ import {
   LatestPresenceForAdmin,
   LatestPresenceRow,
   PresenceRow,
-  UnlinkedPresenceRow,
 } from './presence.model';
 import { IPresenceRepository } from './presence.repository.interface';
 
 // The admin backend's values (presence.repository.ts) — keep in step with it.
 const NEW_SESSION_AFTER_MINUTES = 10;
+
+/**
+ * "Everyone" means the HRMS roster: an admin account counts only when it is
+ * linked to an employee who has not left. Same cut-off as org.repository's
+ * stillHere, so the online pill, the board and the Team page agree.
+ */
+const ON_HRMS_ROSTER = `EXISTS (SELECT 1 FROM hrms_employees e
+                                 WHERE e.admin_id = p.admin_id
+                                   AND e.deleted_at IS NULL
+                                   AND (e.date_of_leaving IS NULL OR e.date_of_leaving > CURDATE()))`;
 const COUNTED_GAP_SECONDS = 120;
 const IST_NOW = '(UTC_TIMESTAMP() + INTERVAL 330 MINUTE)';
 
@@ -135,7 +144,8 @@ export class PresenceRepository implements IPresenceRepository {
     if (adminIds !== null && adminIds.length === 0) return [];
 
     const params: number[] = [Math.max(60, Math.floor(withinSeconds))];
-    let only = '';
+    // Same population as countOnline, so the header pill and this list agree.
+    let only = `AND ${ON_HRMS_ROSTER}`;
     if (adminIds !== null) {
       only = `AND p.admin_id IN (${adminIds.map(() => '?').join(', ')})`;
       params.push(...adminIds);
@@ -331,35 +341,11 @@ export class PresenceRepository implements IPresenceRepository {
     return map;
   }
 
-  async findUnlinkedSeen(days: number): Promise<UnlinkedPresenceRow[]> {
-    const [rows] = await this.pool.query<RowDataPacket[]>(
-      `SELECT ${PresenceRepository.LATEST_COLUMNS}, a.name, a.role, d.name AS department
-         FROM admin_panel_presence p
-         JOIN admins a ON a.id = p.admin_id AND a.deleted_at IS NULL
-         LEFT JOIN departments d ON d.id = a.department_id
-        WHERE p.last_seen_at >= NOW() - INTERVAL ? DAY
-          AND NOT EXISTS (SELECT 1 FROM hrms_employees e WHERE e.admin_id = p.admin_id)
-        ORDER BY p.last_seen_at DESC
-        LIMIT 300`,
-      [Math.max(1, Math.floor(days))],
-    );
-    return rows.map((r) => ({
-      ...PresenceRepository.toLatest(r),
-      name: String(r.name ?? ''),
-      role: String(r.role ?? ''),
-      department: r.department ? String(r.department) : null,
-    }));
-  }
-
   async countOnline(withinSeconds: number, adminIds: number[] | null): Promise<number> {
     if (adminIds !== null && adminIds.length === 0) return 0;
     const params: number[] = [Math.max(60, Math.floor(withinSeconds))];
-    // Everyone (an admin's view) still leaves out accounts whose only HRMS
-    // record is someone who has left — the board lists neither, and the pill
-    // should not count a person the list cannot show.
-    let only = `AND (NOT EXISTS (SELECT 1 FROM hrms_employees e WHERE e.admin_id = p.admin_id)
-                  OR EXISTS (SELECT 1 FROM hrms_employees e WHERE e.admin_id = p.admin_id
-                               AND (e.date_of_leaving IS NULL OR e.date_of_leaving >= CURDATE())))`;
+    // The pill must never count a person the board cannot list.
+    let only = `AND ${ON_HRMS_ROSTER}`;
     if (adminIds !== null) {
       only = `AND p.admin_id IN (${adminIds.map(() => '?').join(', ')})`;
       params.push(...adminIds);

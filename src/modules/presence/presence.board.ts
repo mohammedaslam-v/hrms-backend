@@ -8,7 +8,6 @@ import {
   BoardPresence,
   LatestPresenceRow,
   PresenceBoard,
-  UnlinkedPresenceRow,
 } from './presence.model';
 
 /** One person in scope, as the board needs them. */
@@ -33,8 +32,6 @@ export interface BoardInput {
   leaveOf?: Map<number, { type: string; isHalfDay: boolean }>;
   leaveTodayOf?: Map<number, { type: string; isHalfDay: boolean }>;
   leaveYesterdayOf?: Map<number, { type: string; isHalfDay: boolean }>;
-  /** Admin-panel users with no HRMS record, seen in the last 30 days. */
-  unlinked: UnlinkedPresenceRow[];
   now?: Date;
   /** The database's HH:MM. Without it nobody is on duty — only the active show. */
   time?: string;
@@ -47,8 +44,6 @@ export interface BoardInput {
   /** Seconds active on the admin panel by admin id (number, or Map<date, number>). */
   activeSecondsOf?: Map<number, number | Map<string, number>>;
 }
-
-export const NO_RECORD_GROUP = 'No HRMS record';
 
 const DAY_MINUTES = 24 * 60;
 
@@ -98,7 +93,7 @@ const byActivity = (a: BoardPerson, b: BoardPerson): number => {
 /**
  * Seconds active on the admin panel for this person's shift cycle.
  *
- * For a standard day shift (or unlinked admin): today's active seconds (resets at calendar midnight).
+ * For a standard day shift: today's active seconds (resets at calendar midnight).
  * For a night shift that crosses midnight (e.g. 16:00–02:00 or 21:00–07:00):
  *   - The shift cycle window runs from 6 hours before shift start until 4 hours after shift end.
  *   - While before today's shift window begins (time < shiftStart - 6h), the person is still
@@ -239,39 +234,6 @@ export function buildBoard(input: BoardInput): PresenceBoard {
   const ordered = [...groups.values()].sort(
     (a, b) => (a.shiftStart ?? '').localeCompare(b.shiftStart ?? '') || a.key.localeCompare(b.key),
   );
-
-  if (input.unlinked.length > 0) {
-    ordered.push({
-      key: NO_RECORD_GROUP,
-      label: NO_RECORD_GROUP,
-      shiftStart: null,
-      online: 0,
-      people: input.unlinked.map((u) => ({
-        employeeId: null,
-        adminId: u.admin_id,
-        name: u.name,
-        subtitle: u.role || null,
-        team: u.role || u.department || null,
-        department: u.department ?? null,
-        shiftStart: null,
-        leave: null,
-        // No HRMS record means no shift: shown only while active.
-        dayOff: null,
-        onDuty: false,
-        shiftMinutesIn: null,
-        activeTodaySeconds: activeSecondsFor(
-          u.admin_id,
-          null,
-          null,
-          input.today,
-          input.time,
-          input.activeSecondsOf,
-        ),
-        presence: nowFrom(u),
-        isMe: input.viewerAdminIds.includes(u.admin_id),
-      })),
-    });
-  }
 
   let online = 0;
   let people = 0;
