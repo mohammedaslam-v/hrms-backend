@@ -85,17 +85,45 @@ export function formatDecisionNote(
   return lines.length > 0 ? `${metadata}\n${lines.join('\n')}` : metadata;
 }
 
-const TWO_LEVEL_DEPARTMENTS = new Set(['sales']);
+const TWO_LEVEL_DEPARTMENTS = new Set(['sales', 'tsm']);
 
 /**
- * Designated senior approvers who are authorized to provide Level 2 leave
- * approvals across the Sales department, in addition to the employee's
- * direct manager's manager or any administrator.
+ * Department-scoped Level 2 senior approvers, in addition to the employee's
+ * direct manager's manager (grandManagerId) or any administrator:
  *
- * Rhea Diwan (id: 5, rhea@bambinos.live) — Head of Sales.
+ * - Sales: Rhea Diwan (id: 5, rhea@bambinos.live) — Head of Sales
+ * - TSM: Jasprakash Johari (id: 37, johari.jas@gmail.com)
  */
-export const SPECIAL_SENIOR_APPROVER_IDS: readonly number[] = [5];
-export const SPECIAL_SENIOR_APPROVER_EMAILS: readonly string[] = ['rhea@bambinos.live'];
+const SENIOR_APPROVERS_BY_DEPARTMENT: Readonly<
+  Record<string, { employeeIds: readonly number[]; emails: readonly string[] }>
+> = {
+  sales: { employeeIds: [5], emails: ['rhea@bambinos.live'] },
+  tsm: { employeeIds: [37], emails: ['johari.jas@gmail.com'] },
+};
+
+export const SPECIAL_SENIOR_APPROVER_IDS: readonly number[] = Object.values(
+  SENIOR_APPROVERS_BY_DEPARTMENT,
+).flatMap((entry) => entry.employeeIds);
+
+export const SPECIAL_SENIOR_APPROVER_EMAILS: readonly string[] = Object.values(
+  SENIOR_APPROVERS_BY_DEPARTMENT,
+).flatMap((entry) => entry.emails);
+
+function normalizeDepartment(department?: string | null): string {
+  return (department ?? '').trim().toLowerCase();
+}
+
+export function isSeniorApproverForDepartment(
+  employeeId: number,
+  department?: string | null,
+  email?: string | null,
+): boolean {
+  const entry = SENIOR_APPROVERS_BY_DEPARTMENT[normalizeDepartment(department)];
+  if (!entry) return false;
+  if (entry.employeeIds.includes(employeeId)) return true;
+  if (email && entry.emails.includes(email.trim().toLowerCase())) return true;
+  return false;
+}
 
 export function isSpecialSeniorApprover(employeeId: number, email?: string | null): boolean {
   if (SPECIAL_SENIOR_APPROVER_IDS.includes(employeeId)) return true;
@@ -112,17 +140,24 @@ export function isSpecialSeniorApprover(employeeId: number, email?: string | nul
  */
 export const ADMIN_ONLY_LEAVE_EMPLOYEE_IDS: readonly number[] = [5];
 
+/**
+ * Employees in a two-level department who are themselves the Level 1 head
+ * (Kanishka Chawla, id: 23 — Head of Teacher Success, reporting to Jasprakash id: 37)
+ * so their own leave uses standard single-level reporting-manager/HR approval.
+ */
+export const SINGLE_LEVEL_SELF_LEAVE_EMPLOYEE_IDS: readonly number[] = [23];
+
 export const isAdminOnlyLeave = (employeeId?: number | null): boolean =>
   employeeId !== null && employeeId !== undefined && ADMIN_ONLY_LEAVE_EMPLOYEE_IDS.includes(employeeId);
 
 /**
- * Sales: the department whose leave goes up two levels, and whose people
- * their manager's manager (and Rhea) also sees on the Activities tab.
+ * Sales & TSM: departments whose leave goes up two levels, and whose people
+ * their manager's manager (and the department's designated senior approver)
+ * also sees on the Activities tab.
  * Operations uses standard single-level reporting-manager approval.
  */
 export function isTwoLevelDepartment(department?: string | null): boolean {
-  const dept = (department ?? '').trim().toLowerCase();
-  return TWO_LEVEL_DEPARTMENTS.has(dept) || dept === 'sales';
+  return TWO_LEVEL_DEPARTMENTS.has(normalizeDepartment(department));
 }
 
 export function isTwoLevelLeave(request: {
@@ -133,6 +168,13 @@ export function isTwoLevelLeave(request: {
 }): boolean {
   // Admin-only people are decided in one step by HR, whatever their department.
   if (isAdminOnlyLeave(request.employeeId)) return false;
+  if (
+    request.employeeId !== null &&
+    request.employeeId !== undefined &&
+    SINGLE_LEVEL_SELF_LEAVE_EMPLOYEE_IDS.includes(request.employeeId)
+  ) {
+    return false;
+  }
   if (!isTwoLevelDepartment(request.department)) return false;
   return Boolean(request.managerId);
 }

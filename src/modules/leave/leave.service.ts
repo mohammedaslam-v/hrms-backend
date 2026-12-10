@@ -8,6 +8,7 @@ import {
   formatDecisionNote,
   formatMonthRange,
   isAdminOnlyLeave,
+  isSeniorApproverForDepartment,
   isSpecialSeniorApprover,
   isTwoLevelLeave,
   LeaveLedger,
@@ -311,8 +312,8 @@ export class LeaveService implements ILeaveService {
     }
 
     // When an admin is logged in, show all pending leave approval requests.
-    // When a special senior approver (e.g. Rhea Diwan) is logged in, include her reporting
-    // tree's requests PLUS any 2-level pending requests for Sales.
+    // When a designated senior approver (Rhea for Sales, Jasprakash for TSM) is logged in,
+    // include their reporting tree's requests PLUS any 2-level pending requests for their department.
     // For other managers (including Operations), only their reporting tree's requests are shown.
     let pendingRequests = (isAdmin || isSpecialSenior)
       ? await this.leaveRepository.findPendingForEmployees()
@@ -320,7 +321,10 @@ export class LeaveService implements ILeaveService {
 
     if (!isAdmin && isSpecialSenior) {
       pendingRequests = pendingRequests.filter(
-        (req) => teamIds.includes(req.employeeId) || isTwoLevelLeave(req),
+        (req) =>
+          teamIds.includes(req.employeeId) ||
+          (isTwoLevelLeave(req) &&
+            isSeniorApproverForDepartment(managerId, req.department, viewer?.workEmail)),
       );
     }
 
@@ -487,7 +491,11 @@ export class LeaveService implements ILeaveService {
 
     const viewer = this.authService ? await this.authService.getCurrentEmployee(managerId) : null;
     const isAdmin = viewer?.tiers.includes('admin') ?? false;
-    const isSpecialSenior = isSpecialSeniorApprover(managerId, viewer?.workEmail);
+    const isSeniorForDept = isSeniorApproverForDepartment(
+      managerId,
+      request.department,
+      viewer?.workEmail,
+    );
 
     if (managerId === request.employeeId) {
       throw ApiError.forbidden('You cannot approve or reject your own leave request.');
@@ -503,9 +511,9 @@ export class LeaveService implements ILeaveService {
     }
 
     // Scope check: the request must belong to someone in this manager's tree, unless viewer is admin,
-    // OR viewer is a special senior approver (e.g. Rhea Diwan) deciding a 2-level leave request.
+    // OR viewer is the designated senior approver for that 2-level department.
     // A manager cannot decide their own leave, and the tree excludes them.
-    if (!isAdmin && !(isSpecialSenior && isTwoLevel)) {
+    if (!isAdmin && !(isSeniorForDept && isTwoLevel)) {
       const team = await this.orgRepository.findReportingTree(managerId);
       const member = team.find((t) => t.id === request.employeeId);
       if (!member) {
@@ -575,11 +583,11 @@ export class LeaveService implements ILeaveService {
       return { view: await this.getApprovals(managerId), message, convertedToUnpaid };
     }
 
-    // 2-level approval logic for the Sales department
+    // 2-level approval logic (Sales & TSM departments)
     const progress: ApprovalProgress = parseApprovalProgress(request.decisionNote) ?? { l1: null, l2: null };
     const isDirectManager = request.managerId === managerId;
     const isGrandManager = request.grandManagerId === managerId;
-    const canApproveL2 = isGrandManager || isAdmin || isSpecialSenior;
+    const canApproveL2 = isGrandManager || isAdmin || isSeniorForDept;
 
     let slot: 'l1' | 'l2';
     let role: 'manager' | 'senior_manager' | 'admin';
@@ -600,7 +608,9 @@ export class LeaveService implements ILeaveService {
       slot = 'l2';
       role = isAdmin ? 'admin' : 'senior_manager';
     } else {
-      throw ApiError.forbidden('Only the direct manager, senior manager, Rhea Diwan, or an administrator can approve leave for Sales department employees.');
+      throw ApiError.forbidden(
+        `Only the direct manager, senior manager, or an administrator can approve leave for ${request.department || 'two-level'} department employees.`,
+      );
     }
 
     const nowIso = new Date().toISOString();

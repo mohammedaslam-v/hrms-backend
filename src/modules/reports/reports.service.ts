@@ -1,6 +1,7 @@
 import { ILeaveRepository, StoredLeaveRequest } from '../leave/leave.repository.interface';
 import {
   computeLedger,
+  isSeniorApproverForDepartment,
   isSpecialSeniorApprover,
   isTwoLevelDepartment,
   monthKeyOf,
@@ -256,11 +257,11 @@ export class ReportsService implements IReportsService {
    * The Activities tab: per person per day, panel time and the activities they
    * recorded. Who a manager sees follows the leave approval chain:
    *
-   *   admin                   — everyone;
-   *   manager                 — their direct reports, plus the reports of those
-   *                             reports who are in Sales (the people whose
-   *                             leave they approve at level 2);
-   *   senior approver (Rhea)  — the above, plus everyone in Sales.
+   *   admin                            — everyone;
+   *   manager                          — their direct reports, plus the reports of those
+   *                                      reports who are in a 2-level department (Sales, TSM)
+   *                                      whose leave they approve at level 2;
+   *   senior approver (Rhea / Jas)     — the above, plus everyone in their 2-level department.
    *
    * Ids outside that scope are dropped, not trusted.
    */
@@ -296,7 +297,13 @@ export class ReportsService implements IReportsService {
         const seen = new Set(roster.map((m) => m.id));
         const everyone = await this.orgRepository.findRoster({ rootId: null, includeLeavers: true });
         for (const m of everyone) {
-          if (m.id !== viewerId && !seen.has(m.id) && isTwoLevelDepartment(m.department)) roster.push(m);
+          if (
+            m.id !== viewerId &&
+            !seen.has(m.id) &&
+            isSeniorApproverForDepartment(viewerId, m.department, viewer.workEmail)
+          ) {
+            roster.push(m);
+          }
         }
       }
     }

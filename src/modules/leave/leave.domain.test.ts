@@ -7,6 +7,7 @@ import {
   formatDecisionNote,
   formatMonthRange,
   isAdminOnlyLeave,
+  isSeniorApproverForDepartment,
   isSpecialSeniorApprover,
   isTwoLevelLeave,
   leaveYearMonths,
@@ -382,11 +383,19 @@ describe('loss of pay — confirmed policy', () => {
       assert.equal(isTwoLevelLeave({ employeeId: 6, department: 'Sales', managerId: 95 }), true);
     });
 
-    it('identifies 2-level requests only for the sales department (not operations)', () => {
-      // Sales employee with direct and grand manager
+    it('keeps Kanishka (id 23) single-level while TSM team uses two-level approval', () => {
+      assert.equal(isTwoLevelLeave({ employeeId: 23, department: 'TSM', managerId: 37 }), false);
+      assert.equal(isTwoLevelLeave({ employeeId: 101, department: 'TSM', managerId: 23, grandManagerId: 37 }), true);
+    });
+
+    it('identifies 2-level requests for Sales and TSM (not Operations)', () => {
+      // Sales & TSM departments with direct and grand manager
       assert.equal(isTwoLevelLeave({ department: 'Sales', managerId: 10, grandManagerId: 5 }), true);
       assert.equal(isTwoLevelLeave({ department: 'sales', managerId: 10, grandManagerId: 5 }), true);
       assert.equal(isTwoLevelLeave({ department: ' SALES ', managerId: 10, grandManagerId: 5 }), true);
+      assert.equal(isTwoLevelLeave({ department: 'TSM', managerId: 23, grandManagerId: 37 }), true);
+      assert.equal(isTwoLevelLeave({ department: 'tsm', managerId: 23, grandManagerId: 37 }), true);
+      assert.equal(isTwoLevelLeave({ department: ' TSM ', managerId: 23, grandManagerId: 37 }), true);
 
       // Operations department uses standard 1-level approval (e.g. Kalpana only)
       assert.equal(isTwoLevelLeave({ department: 'Operations', managerId: 8, grandManagerId: 37 }), false);
@@ -400,32 +409,44 @@ describe('loss of pay — confirmed policy', () => {
       assert.equal(isTwoLevelLeave({ department: null, managerId: 10, grandManagerId: 5 }), false);
       assert.equal(isTwoLevelLeave({ department: '', managerId: 10, grandManagerId: 5 }), false);
 
-      // Sales employee with direct manager (grand manager can be null since Rhea or Admin provides Level 2)
+      // Sales / TSM employee with direct manager (grand manager can be null since senior or Admin provides Level 2)
       assert.equal(isTwoLevelLeave({ department: 'Sales', managerId: 10, grandManagerId: null }), true);
+      assert.equal(isTwoLevelLeave({ department: 'TSM', managerId: 23, grandManagerId: null }), true);
       assert.equal(isTwoLevelLeave({ department: 'Operations', managerId: 8, grandManagerId: null }), false);
 
       // Without a direct manager (managerId is null), 2-level flow is not applicable
       assert.equal(isTwoLevelLeave({ department: 'Sales', managerId: null, grandManagerId: 5 }), false);
+      assert.equal(isTwoLevelLeave({ department: 'TSM', managerId: null, grandManagerId: 37 }), false);
       assert.equal(isTwoLevelLeave({ department: 'Operations', managerId: null, grandManagerId: null }), false);
     });
 
-    it('identifies special senior approvers (Rhea Diwan)', () => {
-      // By employee ID 5
+    it('identifies department-scoped senior approvers (Rhea for Sales, Jasprakash for TSM)', () => {
+      // Rhea (id 5) for Sales only
       assert.equal(isSpecialSeniorApprover(5), true);
       assert.equal(isSpecialSeniorApprover(5, null), true);
       assert.equal(isSpecialSeniorApprover(5, 'rhea@bambinos.live'), true);
+      assert.equal(isSeniorApproverForDepartment(5, 'Sales'), true);
+      assert.equal(isSeniorApproverForDepartment(5, 'TSM'), false);
 
-      // By email rhea@bambinos.live (case-insensitive, trimmed)
+      // Jasprakash (id 37) for TSM only
+      assert.equal(isSpecialSeniorApprover(37), true);
+      assert.equal(isSpecialSeniorApprover(37, 'johari.jas@gmail.com'), true);
+      assert.equal(isSeniorApproverForDepartment(37, 'TSM'), true);
+      assert.equal(isSeniorApproverForDepartment(37, 'Sales'), false);
+
+      // By email (case-insensitive, trimmed)
       assert.equal(isSpecialSeniorApprover(99, 'rhea@bambinos.live'), true);
       assert.equal(isSpecialSeniorApprover(99, ' Rhea@Bambinos.LIVE '), true);
+      assert.equal(isSeniorApproverForDepartment(99, 'TSM', ' Johari.Jas@Gmail.com '), true);
+      assert.equal(isSeniorApproverForDepartment(99, 'Sales', 'johari.jas@gmail.com'), false);
 
       // Other employees
       assert.equal(isSpecialSeniorApprover(10, 'other@bambinos.live'), false);
       assert.equal(isSpecialSeniorApprover(10, null), false);
       assert.equal(isSpecialSeniorApprover(10), false);
 
-      assert.deepEqual(SPECIAL_SENIOR_APPROVER_IDS, [5]);
-      assert.deepEqual(SPECIAL_SENIOR_APPROVER_EMAILS, ['rhea@bambinos.live']);
+      assert.deepEqual(SPECIAL_SENIOR_APPROVER_IDS, [5, 37]);
+      assert.deepEqual(SPECIAL_SENIOR_APPROVER_EMAILS, ['rhea@bambinos.live', 'johari.jas@gmail.com']);
     });
 
     it('parses structured approval metadata comments from decision notes', () => {
