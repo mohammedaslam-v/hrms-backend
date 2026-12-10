@@ -14,6 +14,8 @@ import {
 import { IAuthService } from '../auth/auth.service.interface';
 import { ApiError } from '../../utils/api-error';
 
+const MAX_LOAN_TENURE_MONTHS = 6;
+
 const MONTH_NAMES = [
   'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
   'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
@@ -93,7 +95,7 @@ export class LoanService implements ILoanService {
     return {
       employees,
       allowedStartMonths,
-      maxTenureMonths: 3,
+      maxTenureMonths: MAX_LOAN_TENURE_MONTHS,
       defaultInterestRate: 0.0,
     };
   }
@@ -130,8 +132,8 @@ export class LoanService implements ILoanService {
     }
 
     const tenure = Math.round(Number(payload.tenureMonths));
-    if (isNaN(tenure) || tenure < 1 || tenure > 3) {
-      throw ApiError.badRequest('Loan repayment tenure must be between 1 and 3 months.');
+    if (isNaN(tenure) || tenure < 1 || tenure > MAX_LOAN_TENURE_MONTHS) {
+      throw ApiError.badRequest(`Loan repayment tenure must be between 1 and ${MAX_LOAN_TENURE_MONTHS} months.`);
     }
 
     if (!payload.startMonth || !/^\d{4}-\d{2}$/.test(payload.startMonth)) {
