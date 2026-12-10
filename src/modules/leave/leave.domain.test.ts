@@ -382,21 +382,16 @@ describe('loss of pay — confirmed policy', () => {
       assert.equal(isTwoLevelLeave({ employeeId: 6, department: 'Sales', managerId: 95 }), true);
     });
 
-    it('identifies 2-level requests for sales and operations departments', () => {
+    it('identifies 2-level requests only for the sales department (not operations)', () => {
       // Sales employee with direct and grand manager
       assert.equal(isTwoLevelLeave({ department: 'Sales', managerId: 10, grandManagerId: 5 }), true);
       assert.equal(isTwoLevelLeave({ department: 'sales', managerId: 10, grandManagerId: 5 }), true);
       assert.equal(isTwoLevelLeave({ department: ' SALES ', managerId: 10, grandManagerId: 5 }), true);
 
-      // Operations department
-      assert.equal(isTwoLevelLeave({ department: 'Operations', managerId: 10, grandManagerId: 5 }), true);
-      assert.equal(isTwoLevelLeave({ department: 'operations', managerId: 10, grandManagerId: 5 }), true);
-      assert.equal(isTwoLevelLeave({ department: ' OPERATIONS ', managerId: 10, grandManagerId: 5 }), true);
-
-      // Sales and Operations variants
-      assert.equal(isTwoLevelLeave({ department: 'Sales and Operations', managerId: 10, grandManagerId: 5 }), true);
-      assert.equal(isTwoLevelLeave({ department: 'Sales & Operations', managerId: 10, grandManagerId: 5 }), true);
-      assert.equal(isTwoLevelLeave({ department: 'Sales/Operations', managerId: 10, grandManagerId: 5 }), true);
+      // Operations department uses standard 1-level approval (e.g. Kalpana only)
+      assert.equal(isTwoLevelLeave({ department: 'Operations', managerId: 8, grandManagerId: 37 }), false);
+      assert.equal(isTwoLevelLeave({ department: 'operations', managerId: 8, grandManagerId: 37 }), false);
+      assert.equal(isTwoLevelLeave({ department: ' OPERATIONS ', managerId: 8, grandManagerId: 37 }), false);
 
       // Other departments
       assert.equal(isTwoLevelLeave({ department: 'Engineering', managerId: 10, grandManagerId: 5 }), false);
@@ -405,9 +400,9 @@ describe('loss of pay — confirmed policy', () => {
       assert.equal(isTwoLevelLeave({ department: null, managerId: 10, grandManagerId: 5 }), false);
       assert.equal(isTwoLevelLeave({ department: '', managerId: 10, grandManagerId: 5 }), false);
 
-      // Sales/Operations employee with direct manager (grand manager can be null since Rhea or Admin provides Level 2)
+      // Sales employee with direct manager (grand manager can be null since Rhea or Admin provides Level 2)
       assert.equal(isTwoLevelLeave({ department: 'Sales', managerId: 10, grandManagerId: null }), true);
-      assert.equal(isTwoLevelLeave({ department: 'Operations', managerId: 10, grandManagerId: null }), true);
+      assert.equal(isTwoLevelLeave({ department: 'Operations', managerId: 8, grandManagerId: null }), false);
 
       // Without a direct manager (managerId is null), 2-level flow is not applicable
       assert.equal(isTwoLevelLeave({ department: 'Sales', managerId: null, grandManagerId: 5 }), false);

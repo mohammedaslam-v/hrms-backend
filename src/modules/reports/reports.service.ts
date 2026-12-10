@@ -258,9 +258,9 @@ export class ReportsService implements IReportsService {
    *
    *   admin                   — everyone;
    *   manager                 — their direct reports, plus the reports of those
-   *                             reports who are in Sales or Operations (the
-   *                             people whose leave they approve at level 2);
-   *   senior approver (Rhea)  — the above, plus everyone in Sales or Operations.
+   *                             reports who are in Sales (the people whose
+   *                             leave they approve at level 2);
+   *   senior approver (Rhea)  — the above, plus everyone in Sales.
    *
    * Ids outside that scope are dropped, not trusted.
    */

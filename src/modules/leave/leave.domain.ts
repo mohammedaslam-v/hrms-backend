@@ -85,21 +85,12 @@ export function formatDecisionNote(
   return lines.length > 0 ? `${metadata}\n${lines.join('\n')}` : metadata;
 }
 
-const TWO_LEVEL_DEPARTMENTS = new Set([
-  'sales',
-  'operations',
-  'sales and operations',
-  'sales & operations',
-  'sales/operations',
-  'sales & ops',
-  'operations and sales',
-  'operations & sales',
-]);
+const TWO_LEVEL_DEPARTMENTS = new Set(['sales']);
 
 /**
  * Designated senior approvers who are authorized to provide Level 2 leave
- * approvals across Sales and Operations departments, in addition to the
- * employee's direct manager's manager or any administrator.
+ * approvals across the Sales department, in addition to the employee's
+ * direct manager's manager or any administrator.
  *
  * Rhea Diwan (id: 5, rhea@bambinos.live) — Head of Sales.
  */
@@ -117,8 +108,7 @@ export function isSpecialSeniorApprover(employeeId: number, email?: string | nul
  * only — not by their reporting manager. Kept by id, like the list above.
  *
  * Rhea Diwan (id: 5) — Head of Sales. She is the senior Level 2 approver for
- * Sales and Operations, so routing her own leave through those same levels
- * made no sense.
+ * Sales, so routing her own leave through those same levels made no sense.
  */
 export const ADMIN_ONLY_LEAVE_EMPLOYEE_IDS: readonly number[] = [5];
 
@@ -126,17 +116,13 @@ export const isAdminOnlyLeave = (employeeId?: number | null): boolean =>
   employeeId !== null && employeeId !== undefined && ADMIN_ONLY_LEAVE_EMPLOYEE_IDS.includes(employeeId);
 
 /**
- * Sales and Operations: the departments whose leave goes up two levels, and
- * whose people their manager's manager also sees on the Activities tab.
+ * Sales: the department whose leave goes up two levels, and whose people
+ * their manager's manager (and Rhea) also sees on the Activities tab.
+ * Operations uses standard single-level reporting-manager approval.
  */
 export function isTwoLevelDepartment(department?: string | null): boolean {
   const dept = (department ?? '').trim().toLowerCase();
-  return (
-    TWO_LEVEL_DEPARTMENTS.has(dept) ||
-    dept === 'sales' ||
-    dept === 'operations' ||
-    (dept.includes('sales') && dept.includes('operat'))
-  );
+  return TWO_LEVEL_DEPARTMENTS.has(dept) || dept === 'sales';
 }
 
 export function isTwoLevelLeave(request: {

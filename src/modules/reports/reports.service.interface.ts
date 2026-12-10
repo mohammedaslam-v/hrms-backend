@@ -19,7 +19,7 @@ export interface IReportsService {
   /**
    * Attendance & activity → Activities: per person per day, panel time and the
    * activities they recorded. Admins see everyone; managers their direct
-   * reports, plus Sales/Operations people two levels down.
+   * reports, plus Sales people two levels down.
    */
   getActivities(
     viewerId: number,

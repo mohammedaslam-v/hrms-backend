@@ -78,23 +78,23 @@ const member = (id: number, managerId: number, department: string) => ({
 /** `people` lists the whole scope whatever is picked; picking nobody skips loading days. */
 const RANGE = { from: '2026-11-01', to: '2026-11-02', employeeIds: [999_999] };
 
-test('a manager sees direct reports, and the next level only in Sales or Operations', async () => {
+test('a manager sees direct reports, and the next level only in Sales', async () => {
   const { service } = serviceFor({ id: 10, tiers: ['manager'] }, [
     member(11, 10, 'Tech'),
     member(12, 10, 'Sales'),
     member(21, 11, 'Tech'), // level 2, Tech — hidden
     member(22, 12, 'Sales'), // level 2, Sales — shown
-    member(23, 12, 'Operations'), // level 2, Operations — shown
+    member(23, 12, 'Operations'), // level 2, Operations — hidden (1-level dept)
   ]);
   const view = await service.getActivities(10, RANGE);
-  assert.deepEqual(view.people.map((p) => p.id).sort(), [11, 12, 22, 23]);
+  assert.deepEqual(view.people.map((p) => p.id).sort(), [11, 12, 22]);
 });
 
-test('the senior approver also sees everyone in Sales and Operations', async () => {
+test('the senior approver also sees everyone in Sales (not Operations or Tech)', async () => {
   const { service } = serviceFor(
     { id: 5, tiers: ['manager'] },
     [member(6, 5, 'Sales')],
-    [member(6, 5, 'Sales'), member(40, 30, 'Sales'), member(41, 30, 'Tech')],
+    [member(6, 5, 'Sales'), member(40, 30, 'Sales'), member(41, 30, 'Tech'), member(42, 8, 'Operations')],
   );
   const view = await service.getActivities(5, RANGE);
   assert.deepEqual(view.people.map((p) => p.id).sort(), [40, 6]);

@@ -312,8 +312,8 @@ export class LeaveService implements ILeaveService {
 
     // When an admin is logged in, show all pending leave approval requests.
     // When a special senior approver (e.g. Rhea Diwan) is logged in, include her reporting
-    // tree's requests PLUS any 2-level pending requests for Sales and Operations.
-    // For other managers, only their reporting tree's requests are shown.
+    // tree's requests PLUS any 2-level pending requests for Sales.
+    // For other managers (including Operations), only their reporting tree's requests are shown.
     let pendingRequests = (isAdmin || isSpecialSenior)
       ? await this.leaveRepository.findPendingForEmployees()
       : await this.leaveRepository.findPendingForEmployees(teamIds);
@@ -575,7 +575,7 @@ export class LeaveService implements ILeaveService {
       return { view: await this.getApprovals(managerId), message, convertedToUnpaid };
     }
 
-    // 2-level approval logic for Sales and Operations departments
+    // 2-level approval logic for the Sales department
     const progress: ApprovalProgress = parseApprovalProgress(request.decisionNote) ?? { l1: null, l2: null };
     const isDirectManager = request.managerId === managerId;
     const isGrandManager = request.grandManagerId === managerId;
@@ -600,7 +600,7 @@ export class LeaveService implements ILeaveService {
       slot = 'l2';
       role = isAdmin ? 'admin' : 'senior_manager';
     } else {
-      throw ApiError.forbidden('Only the direct manager, senior manager, Rhea Diwan, or an administrator can approve leave for Sales and Operations department employees.');
+      throw ApiError.forbidden('Only the direct manager, senior manager, Rhea Diwan, or an administrator can approve leave for Sales department employees.');
     }
 
     const nowIso = new Date().toISOString();
