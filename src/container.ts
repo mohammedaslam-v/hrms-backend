@@ -34,6 +34,10 @@ import { IPayrollRepository } from './modules/payroll/payroll.repository.interfa
 import { PayrollService } from './modules/payroll/payroll.service';
 import { IPayrollService } from './modules/payroll/payroll.service.interface';
 import { PayrollController } from './modules/payroll/payroll.controller';
+import { BankAccountRepository } from './modules/bank-account/bank-account.repository';
+import { BankAccountService } from './modules/bank-account/bank-account.service';
+import { IBankAccountService } from './modules/bank-account/bank-account.service.interface';
+import { BankAccountController } from './modules/bank-account/bank-account.controller';
 import { getPool } from './config/database';
 import { DatabaseClock, IClock } from './shared/clock';
 import { AttendanceController } from './modules/attendance/attendance.controller';
@@ -242,6 +246,15 @@ export const createContainer = () => {
   );
   const dashboardController = new DashboardController(dashboardService);
 
+  // Where salary goes. Payouts and Payroll ask it whether an account is still
+  // waiting after a change; every change needs the admin's own OTP.
+  const bankAccountService: IBankAccountService = new BankAccountService(
+    new BankAccountRepository(pool),
+    authService,
+    otpService,
+  );
+  const bankAccountController = new BankAccountController(bankAccountService);
+
   // My page reads its own record but borrows the leave balance, so the profile
   // service depends on the leave service rather than re-deriving the number.
   const profileRepository: IProfileRepository = new ProfileRepository(pool);
@@ -257,6 +270,9 @@ export const createContainer = () => {
   const profileController = new ProfileController(profileService);
 
   const salaryRepository: ISalaryRepository = new SalaryRepository(pool);
+  // Payroll's adjustments (incentives, LOP overrides) are part of a month's
+  // pay, so the salary engine reads them through payroll's store.
+  const payrollRepository: IPayrollRepository = new PayrollRepository(pool, fieldCipher);
   // Loss of pay is read from the leave ledger and the attendance calendar, so
   // a day corrected on the calendar moves the payslip with it.
   const salaryService: ISalaryService = new SalaryService(
@@ -265,6 +281,8 @@ export const createContainer = () => {
     accessService,
     leaveService,
     attendanceService,
+    payrollRepository,
+    authService,
   );
   const salaryController = new SalaryController(salaryService);
 
@@ -293,15 +311,28 @@ export const createContainer = () => {
   const taxController = new TaxController(taxService);
 
   const payoutRepository: IPayoutRepository = new PayoutRepository(pool);
-  const payoutService: IPayoutService = new PayoutService(payoutRepository, salaryService, otpService, authService, reimbursementRepository);
+  const payoutService: IPayoutService = new PayoutService(
+    payoutRepository,
+    salaryService,
+    otpService,
+    authService,
+    reimbursementRepository,
+    payrollRepository,
+    bankAccountService,
+  );
   const payoutController = new PayoutController(payoutService);
 
   const loanRepository: ILoanRepository = new LoanRepository(pool);
   const loanService: ILoanService = new LoanService(loanRepository, authService);
   const loanController = new LoanController(loanService);
 
-  const payrollRepository: IPayrollRepository = new PayrollRepository(pool);
-  const payrollService: IPayrollService = new PayrollService(payrollRepository, salaryService);
+  const payrollService: IPayrollService = new PayrollService(
+    payrollRepository,
+    salaryService,
+    authService,
+    compensationService,
+    bankAccountService,
+  );
   const payrollController = new PayrollController(payrollService);
 
   // The header's who-is-online pill. Reads the table the new admin panel
@@ -399,6 +430,7 @@ export const createContainer = () => {
     loanController,
     payoutController,
     payrollController,
+    bankAccountController,
     reportsController,
     companyPolicyController,
     departmentsController,

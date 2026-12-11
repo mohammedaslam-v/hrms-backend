@@ -13,12 +13,6 @@ export interface IPayoutRepository {
     contactId: string | null,
     fundAccountId: string | null,
   ): Promise<void>;
-  updateEmployeeBankDetails(
-    employeeId: number,
-    bankName: string,
-    accountNo: string,
-    ifscCode: string,
-  ): Promise<void>;
   findActivePayout(
     payoutType: PayoutType,
     referenceId: string,

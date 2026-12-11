@@ -16,7 +16,7 @@ export const createPayoutRouter = (controller: PayoutController): Router => {
   router.post('/push-loan', controller.pushLoanDisbursement);
   router.post('/push-reimbursement', controller.pushReimbursementDisbursement);
   router.post('/import-csv', controller.importCsv);
-  router.post('/bank-details', controller.updateBankDetails);
+  // Bank details moved to /bank-accounts (OTP, history, alerts, wait).
 
   return router;
 };

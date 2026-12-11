@@ -10,6 +10,7 @@ import {
 } from '../../utils/object-storage';
 import { env } from '../../config/env';
 import { canSeeCompensation, canSeePersonalDetails } from '../access/access.domain';
+import { maskAccount } from '../../shared/bank-mask';
 import { vestedUnits } from '../compensation/compensation.domain';
 import { ICompensationService } from '../compensation/compensation.service.interface';
 import { FeedbackRecord } from '../feedback/feedback.model';
@@ -478,6 +479,20 @@ export class ProfileService implements IProfileService {
       }
     }
 
+    // Bank details change only through /bank-accounts (OTP, record, alerts,
+    // wait before payment). The form may still send them back unchanged; a
+    // value that differs is refused rather than silently dropped.
+    const bankDiffers =
+      (dto.accountNo !== undefined && (dto.accountNo ?? "").replace(/\s+/g, "") !== (record.accountNo ?? "")) ||
+      (dto.ifscCode !== undefined && (dto.ifscCode ?? "").trim().toUpperCase() !== (record.ifscCode ?? "").toUpperCase()) ||
+      (dto.bankName !== undefined && (dto.bankName ?? "").trim() !== (record.bankName ?? ""));
+    if (access === "admin" && bankDiffers) {
+      throw ApiError.badRequest('Bank details are changed with "Change bank account", which needs a code from your email.');
+    }
+    delete dto.bankName;
+    delete dto.ifscCode;
+    delete dto.accountNo;
+
     let targetLeaveBalance: number | undefined;
     if (access !== "admin") {
       delete dto.employeeCode;
@@ -738,7 +753,9 @@ async updateEmploymentType(
       pfNumber: personal || access === 'admin' ? record.pfNumber : null,
       bankName: personal || access === 'admin' ? record.bankName : null,
       ifscCode: personal || access === 'admin' ? record.ifscCode : null,
-      accountNo: personal || access === 'admin' ? record.accountNo : null,
+      // The owner sees their own number; an admin sees XXXX 1234 and uses the
+      // logged reveal (/bank-accounts/:id/reveal) for the rest.
+      accountNo: access === 'self' ? record.accountNo : access === 'admin' ? maskAccount(record.accountNo) : null,
       managerId: record.managerId,
       managerName: record.managerName,
       role: record.role ?? "employee",

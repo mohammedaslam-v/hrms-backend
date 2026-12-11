@@ -1,8 +1,12 @@
 import { ApiError } from "../../utils/api-error";
 import { IAccessService } from "../access/access.service.interface";
+import { IAuthService } from "../auth/auth.service.interface";
 import { IAttendanceService } from "../attendance/attendance.service.interface";
 import { ICompensationService } from "../compensation/compensation.service.interface";
 import { ILeaveService } from "../leave/leave.service.interface";
+import { canSeeCompensation } from "../access/access.domain";
+import { type SlipInputs, computeSlip } from "../payroll/payroll.domain";
+import type { IPayrollAdjustmentReader } from "../payroll/payroll.repository.interface";
 import {
   COMPANY_CONFIG,
   NOT_MARKED_LOP_FROM,
@@ -23,8 +27,23 @@ import {
   PayslipHistoryItem,
   SalarySlip,
 } from "./salary.model";
-import { ISalaryRepository } from "./salary.repository.interface";
+import { EmployeeSalaryMeta, ISalaryRepository } from "./salary.repository.interface";
 import { ISalaryService } from "./salary.service.interface";
+
+/** One person's pay for one month, before HR's adjustments are applied. */
+interface GatheredPay {
+  /** Null when they were not employed that month. */
+  inputs: SlipInputs | null;
+  isPlaceholderPay: boolean;
+  ctc: number;
+  variablePay: number;
+  bonus: number;
+  structure: ReturnType<typeof payStructure>;
+  tax: ReturnType<typeof computeTax>;
+  loan: EmployeeLoanView | null;
+  /** What was pushed for this month, when it already was. */
+  sent: PaidMonth | null;
+}
 
 export class SalaryService implements ISalaryService {
   constructor(
@@ -33,6 +52,8 @@ export class SalaryService implements ISalaryService {
     private readonly accessService: IAccessService,
     private readonly leaveService: ILeaveService,
     private readonly attendanceService: IAttendanceService,
+    private readonly payrollAdjustments: IPayrollAdjustmentReader,
+    private readonly authService?: IAuthService,
   ) {}
 
   /**
@@ -99,58 +120,38 @@ export class SalaryService implements ISalaryService {
     return out;
   }
 
-  async getMySalary(
-    viewerId: number,
-    subjectId: number,
-    monthKey?: string,
-  ): Promise<MySalaryView> {
-    const access = await this.accessService.require(viewerId, subjectId);
-    if (access !== "self" && access !== "admin" && access !== "manager") {
-      throw ApiError.forbidden("Compensation is between the employee, HR and the founder.");
-    }
-
-    const emp = await this.salaryRepository.findEmployeeMeta(subjectId);
-    if (!emp) {
-      throw ApiError.notFound("Employee record not found.");
-    }
-
-    const currentMonthKey = new Date().toISOString().slice(0, 7);
-    const targetMonth = monthKey && /^\d{4}-\d{2}$/.test(monthKey) ? monthKey : currentMonthKey;
-
-    const [y, m] = targetMonth.split("-").map(Number);
-    const monthDays = new Date(y, m, 0).getDate();
-
-    const comp = await this.compensationService.getCurrent(subjectId);
-    const ctc = comp?.ctc || 0;
-    const variablePay = comp?.variablePay || 0;
-    const bonus = comp?.bonus || 0;
-
-    const activeLoans = await this.salaryRepository.findActiveLoans(subjectId);
+  /** What the active loans take this month, and the card the salary page shows for the first one. */
+  private async loansFor(
+    employeeId: number,
+    month: string,
+  ): Promise<{ loanEmi: number; loan: EmployeeLoanView | null }> {
+    const [y, m] = month.split("-").map(Number);
+    const activeLoans = await this.salaryRepository.findActiveLoans(employeeId);
     let loanEmi = 0;
-    let loanView: EmployeeLoanView | null = null;
-
-    if (activeLoans.length > 0) {
-      for (const al of activeLoans) {
-        const [sy, sm] = al.start_month.split("-").map(Number);
-        const monthsElapsed = (y - sy) * 12 + (m - sm);
-        if (monthsElapsed >= 0 && monthsElapsed < al.tenure_months) {
-          loanEmi += Number(al.emi);
-        }
+    for (const al of activeLoans) {
+      const [sy, sm] = al.start_month.split("-").map(Number);
+      const monthsElapsed = (y - sy) * 12 + (m - sm);
+      if (monthsElapsed >= 0 && monthsElapsed < al.tenure_months) {
+        loanEmi += Number(al.emi);
       }
+    }
+    if (activeLoans.length === 0) return { loanEmi, loan: null };
 
-      const primaryLoan = activeLoans[0];
-      const [sy, sm] = primaryLoan.start_month.split("-").map(Number);
-      const totalMonthsElapsed = Math.max(0, (y - sy) * 12 + (m - sm) + 1);
-      const paidMonths = Math.min(primaryLoan.tenure_months, totalMonthsElapsed);
-      const repaid = Math.min(Number(primaryLoan.principal), paidMonths * Number(primaryLoan.emi));
-      const outstanding = Math.max(0, Number(primaryLoan.principal) - repaid);
+    const primaryLoan = activeLoans[0];
+    const [sy, sm] = primaryLoan.start_month.split("-").map(Number);
+    const totalMonthsElapsed = Math.max(0, (y - sy) * 12 + (m - sm) + 1);
+    const paidMonths = Math.min(primaryLoan.tenure_months, totalMonthsElapsed);
+    const repaid = Math.min(Number(primaryLoan.principal), paidMonths * Number(primaryLoan.emi));
+    const outstanding = Math.max(0, Number(primaryLoan.principal) - repaid);
 
-      const endM = sm + primaryLoan.tenure_months - 1;
-      const endYear = sy + Math.floor((endM - 1) / 12);
-      const endMonthNum = ((endM - 1) % 12) + 1;
-      const finalMonthKey = `${endYear}-${String(endMonthNum).padStart(2, "0")}`;
+    const endM = sm + primaryLoan.tenure_months - 1;
+    const endYear = sy + Math.floor((endM - 1) / 12);
+    const endMonthNum = ((endM - 1) % 12) + 1;
+    const finalMonthKey = `${endYear}-${String(endMonthNum).padStart(2, "0")}`;
 
-      loanView = {
+    return {
+      loanEmi,
+      loan: {
         id: primaryLoan.id,
         purpose: primaryLoan.purpose,
         principal: Number(primaryLoan.principal),
@@ -163,29 +164,144 @@ export class SalaryService implements ISalaryService {
         outstandingAmount: outstanding,
         finalMonth: monthLabel(finalMonthKey),
         status: primaryLoan.status,
-      };
-    }
+      },
+    };
+  }
+
+  /**
+   * Gathers one person's pay for one month. The single code path behind both
+   * the salary page and payroll, so the two can never disagree.
+   *
+   * A month already pushed keeps what was sent (its LOP and arrears). Otherwise
+   * LOP is live, and — if the month before was pushed — arrears settle whatever
+   * has changed in paid months since. A paid month HR overrode by hand is
+   * measured against the override, not attendance: the override is what was
+   * paid, so attendance must not trigger a recovery against it.
+   */
+  private async gather(emp: EmployeeSalaryMeta, month: string): Promise<GatheredPay> {
+    const [y, m] = month.split("-").map(Number);
+    const monthDays = new Date(y, m, 0).getDate();
+
+    const comp = await this.compensationService.getCurrent(emp.id);
+    const ctc = comp?.ctc || 0;
+    const variablePay = comp?.variablePay || 0;
+    const bonus = comp?.bonus || 0;
+    const structure = payStructure(ctc, comp?.components);
+    const tax = computeTax(structure.grossA + variablePay + bonus);
+    const { loanEmi, loan } = await this.loansFor(emp.id, month);
+
+    const base = {
+      isPlaceholderPay: comp?.isPlaceholder ?? false,
+      ctc,
+      variablePay,
+      bonus,
+      structure,
+      tax,
+      loan,
+    };
 
     const dojMonth = emp.dateOfJoining ? emp.dateOfJoining.slice(0, 7) : "1970-01";
     const dolMonth = emp.dateOfLeaving ? emp.dateOfLeaving.slice(0, 7) : null;
-    const isPaidInMonth = targetMonth >= dojMonth && (!dolMonth || targetMonth <= dolMonth);
+    if (month < dojMonth || (dolMonth && month > dolMonth)) {
+      return { ...base, inputs: null, sent: null };
+    }
 
-    const frozenSlip = await this.salaryRepository.findFrozenPayslip(subjectId, targetMonth);
-    const s = payStructure(ctc, comp?.components);
-    const tax = computeTax(s.grossA + variablePay + bonus);
+    const pushes = await this.salaryRepository.findSalaryPushes(emp.id);
+    const sent = pushes.get(month) ?? null;
+    const paidBefore = pushes.has(previousMonth(month))
+      ? [...pushes.values()].filter((p): p is PaidMonth => p != null && p.month < month)
+      : [];
+    const [live, overrides] = await Promise.all([
+      this.lopDaysByMonth(
+        emp.id,
+        [...(sent ? [] : [month]), ...paidBefore.map((p) => p.month)],
+        emp.dateOfJoining,
+        emp.dateOfLeaving,
+      ),
+      this.payrollAdjustments.lopOverridesFor(emp.id, paidBefore.map((p) => p.month)),
+    ]);
+    const measuredLop = new Map(live);
+    for (const [paidMonth, lopDays] of overrides) measuredLop.set(paidMonth, lopDays);
+
+    return {
+      ...base,
+      sent,
+      inputs: {
+        month,
+        isContractor: emp.isContractor,
+        ctc,
+        structure,
+        hasComponents: comp?.components != null,
+        professionalTax: ptOf(comp?.components, emp.workState, structure.grossM, month),
+        annualTaxableGross: structure.grossA + variablePay + bonus,
+        attendanceLopDays: Math.min(monthDays, sent ? sent.lopDays : (live.get(month) ?? 0)),
+        arrears: sent ? sent.arrearsAmount : arrearsOwed(paidBefore, measuredLop),
+        loanEmi,
+      },
+    };
+  }
+
+  async slipInputsFor(
+    employeeId: number,
+    month: string,
+  ): Promise<{ inputs: SlipInputs; isPlaceholderPay: boolean } | null> {
+    const emp = await this.salaryRepository.findEmployeeMeta(employeeId);
+    if (!emp) return null;
+    const pay = await this.gather(emp, month);
+    return pay.inputs ? { inputs: pay.inputs, isPlaceholderPay: pay.isPlaceholderPay } : null;
+  }
+
+  async getMySalary(
+    viewerId: number,
+    subjectId: number,
+    monthKey?: string,
+  ): Promise<MySalaryView> {
+    // Pay is between the employee, HR and the founder: a manager is refused.
+    const access = await this.accessService.require(viewerId, subjectId);
+    if (!canSeeCompensation(access)) {
+      throw ApiError.forbidden("Compensation is between the employee, HR and the founder.");
+    }
+
+    const isAdmin = this.authService
+      ? (await this.authService.getCurrentEmployee(viewerId)).tiers.includes("admin")
+      : access === "admin";
+
+    const emp = await this.salaryRepository.findEmployeeMeta(subjectId);
+    if (!emp) {
+      throw ApiError.notFound("Employee record not found.");
+    }
+
+    const currentMonthKey = new Date().toISOString().slice(0, 7);
+    const targetMonth = monthKey && /^\d{4}-\d{2}$/.test(monthKey) ? monthKey : currentMonthKey;
+    const m = Number(targetMonth.slice(5, 7));
+
+    const fyMonthKeys = fyMonths(currentMonthKey);
+    const [pay, savedSlip, savedSlips] = await Promise.all([
+      this.gather(emp, targetMonth),
+      this.payrollAdjustments.findSlip?.(subjectId, targetMonth) ?? Promise.resolve(null),
+      this.payrollAdjustments.findSlipsForEmployee?.(subjectId, fyMonthKeys) ?? Promise.resolve([]),
+    ]);
+    const { ctc, variablePay, bonus, structure: s, tax } = pay;
 
     let slip: SalarySlip | null = null;
+    if (savedSlip || pay.inputs) {
+      const c = savedSlip
+        ? savedSlip.computed
+        : computeSlip(pay.inputs!, await this.payrollAdjustments.adjustmentsFor(subjectId, targetMonth));
+      const f = c.figures;
+      // A month already pushed shows the day rate it was paid at.
+      const lopRate = savedSlip ? f.lopRate : (pay.sent ? pay.sent.lopRate : f.lopRate);
+      const isPaid = savedSlip?.status === "paid";
 
-    if (frozenSlip) {
       slip = {
-        payMonth: frozenSlip.pay_month,
-        monthLabel: monthLabel(frozenSlip.pay_month),
-        monthDays: frozenSlip.month_days,
-        payableDays: Number(frozenSlip.payable_days),
-        lopDays: Number(frozenSlip.lop_days),
-        lopAmount: Math.round(Number(frozenSlip.gross) / frozenSlip.month_days * Number(frozenSlip.lop_days)),
-        lopRate: Math.round((Number(frozenSlip.gross) / frozenSlip.month_days) * 100) / 100,
-        isContractor: emp.isContractor,
+        payMonth: targetMonth,
+        monthLabel: monthLabel(targetMonth),
+        monthDays: c.monthDays,
+        payableDays: c.payableDays,
+        lopDays: c.lopDays,
+        lopAmount: Math.round(lopRate * c.lopDays),
+        lopRate,
+        isContractor: savedSlip ? savedSlip.isContractor : emp.isContractor,
         employee: {
           id: emp.id,
           code: emp.code,
@@ -200,186 +316,46 @@ export class SalaryService implements ISalaryService {
           workState: emp.workState,
         },
         earnings: {
-          basic: Number(frozenSlip.basic),
-          hra: Number(frozenSlip.hra),
-          special: Number(frozenSlip.special_allowance),
-          arrears: 0,
-          gross: Number(frozenSlip.gross),
+          basic: f.basic,
+          hra: f.hra,
+          special: f.special,
+          arrears: f.arrears,
+          incentive: f.incentive,
+          bonus: f.bonus,
+          otherEarnings: f.otherEarnings,
+          gross: f.gross,
         },
         deductions: {
-          employeePf: Number(frozenSlip.employee_pf),
-          professionalTax: Number(frozenSlip.professional_tax),
-          tds: Number(frozenSlip.tds),
-          loanEmi: Number(frozenSlip.loan_emi),
-          total: Number(frozenSlip.total_deductions),
+          employeePf: f.employeePf,
+          professionalTax: f.professionalTax,
+          tds: f.tds,
+          oneOffTds: f.oneOffTds,
+          loanEmi: f.loanEmi,
+          otherDeductions: f.otherDeductions,
+          total: f.totalDeductions,
         },
-        netPay: Number(frozenSlip.net_pay),
-        netPayWords: words(Number(frozenSlip.net_pay)),
+        netPay: f.netPay,
+        netPayWords: words(f.netPay),
         employer: {
-          employerPf: Number(frozenSlip.employer_pf),
-          eps: Number(frozenSlip.eps),
-          employerEpf: Number(frozenSlip.employer_epf),
-          pfWage: frozenSlip.pf_wage,
+          employerPf: f.employerPf,
+          eps: f.eps,
+          employerEpf: f.employerEpf,
+          pfWage: f.pfWage,
         },
-        ytd: {
-          annualCtc: ctc,
-          annualTax: tax.total,
-          tdsDeductedTillDate: tax.monthly * Math.max(1, m - 3),
-        },
-        isFrozen: true,
+        ytd: emp.isContractor
+          ? {
+              annualCtc: ctc,
+              annualTax: Math.round(ctc * 0.10),
+              tdsDeductedTillDate: f.tds * Math.max(1, m - 3),
+            }
+          : {
+              annualCtc: ctc,
+              annualTax: tax.total,
+              tdsDeductedTillDate: tax.monthly * Math.max(1, m - 3),
+            },
+        status: isPaid ? "Paid" : "Provisional",
+        isFrozen: isPaid,
       };
-    } else if (isPaidInMonth) {
-      // A month already pushed keeps showing what was sent. Otherwise its LOP
-      // is live, and — if the month before it was pushed — it also settles
-      // whatever corrections have changed in paid months since.
-      const pushes = await this.salaryRepository.findSalaryPushes(subjectId);
-      const sent = pushes.get(targetMonth) ?? null;
-      const paidBefore = pushes.has(previousMonth(targetMonth))
-        ? [...pushes.values()].filter((p): p is PaidMonth => p != null && p.month < targetMonth)
-        : [];
-      const live = await this.lopDaysByMonth(
-        subjectId,
-        [...(sent ? [] : [targetMonth]), ...paidBefore.map((p) => p.month)],
-        emp.dateOfJoining,
-        emp.dateOfLeaving,
-      );
-
-      const lopDays = Math.min(monthDays, sent ? sent.lopDays : (live.get(targetMonth) ?? 0));
-      const arrears = sent ? sent.arrearsAmount : arrearsOwed(paidBefore, live);
-      const payableDays = Math.max(0, monthDays - lopDays);
-      const factor = monthDays > 0 ? payableDays / monthDays : 1;
-      const monthlyGross = emp.isContractor ? Math.round(ctc / 12) : s.grossM;
-      const lopRate = sent ? sent.lopRate : monthDays > 0 ? Math.round((monthlyGross / monthDays) * 100) / 100 : 0;
-
-      if (emp.isContractor) {
-        const monthlyRetainer = monthlyGross;
-        const gross = Math.round(monthlyRetainer * factor) + arrears;
-        const tds = Math.round(gross * 0.10);
-        const net = Math.max(0, gross - tds - loanEmi);
-        const totalDeductions = tds + loanEmi;
-
-        slip = {
-          payMonth: targetMonth,
-          monthLabel: monthLabel(targetMonth),
-          monthDays,
-          payableDays,
-          lopDays,
-          lopAmount: Math.round(lopRate * lopDays),
-          lopRate,
-          isContractor: true,
-          employee: {
-            id: emp.id,
-            code: emp.code,
-            name: emp.name,
-            title: emp.title,
-            department: emp.department,
-            dateOfJoining: emp.dateOfJoining,
-            pan: emp.pan,
-            uan: emp.uan,
-            bankAccount: emp.bankAccount,
-            ifsc: emp.ifsc,
-            workState: emp.workState,
-          },
-          earnings: {
-            basic: gross - arrears,
-            hra: 0,
-            special: 0,
-            arrears,
-            gross,
-          },
-          deductions: {
-            employeePf: 0,
-            professionalTax: 0,
-            tds,
-            loanEmi,
-            total: totalDeductions,
-          },
-          netPay: net,
-          netPayWords: words(net),
-          employer: {
-            employerPf: 0,
-            eps: 0,
-            employerEpf: 0,
-            pfWage: 0,
-          },
-          ytd: {
-            annualCtc: ctc,
-            annualTax: Math.round(ctc * 0.10),
-            tdsDeductedTillDate: tds * Math.max(1, m - 3),
-          },
-          isFrozen: false,
-        };
-      } else {
-        const basic = Math.round(s.basicM * factor);
-        const hra = Math.round(s.hraM * factor);
-        const special = Math.round(s.specialM * factor);
-        // Arrears are paid on top of the month's earnings; PF and tax stay on
-        // the month's own earnings.
-        const gross = basic + hra + special + arrears;
-
-        const pt = ptOf(comp?.components, emp.workState, s.grossM, targetMonth);
-        // Employee PF on the Basic actually earned this month, under the same
-        // cap the structure uses. HR's own figure, when they set one, is
-        // pro-rated the same way the earnings are.
-        const eePf = comp?.components
-          ? Math.round(s.eePfM * factor)
-          : Math.round(Math.min(basic, COMPANY_CONFIG.pfCeiling) * COMPANY_CONFIG.pfRate);
-        const tds = tax.monthly;
-        const totalDeductions = eePf + pt + tds + loanEmi;
-        const net = Math.max(0, gross - totalDeductions);
-
-        slip = {
-          payMonth: targetMonth,
-          monthLabel: monthLabel(targetMonth),
-          monthDays,
-          payableDays,
-          lopDays,
-          lopAmount: Math.round(lopRate * lopDays),
-          lopRate,
-          isContractor: false,
-          employee: {
-            id: emp.id,
-            code: emp.code,
-            name: emp.name,
-            title: emp.title,
-            department: emp.department,
-            dateOfJoining: emp.dateOfJoining,
-            pan: emp.pan,
-            uan: emp.uan,
-            bankAccount: emp.bankAccount,
-            ifsc: emp.ifsc,
-            workState: emp.workState,
-          },
-          earnings: {
-            basic,
-            hra,
-            special,
-            arrears,
-            gross,
-          },
-          deductions: {
-            employeePf: eePf,
-            professionalTax: pt,
-            tds,
-            loanEmi,
-            total: totalDeductions,
-          },
-          netPay: net,
-          netPayWords: words(net),
-          employer: {
-            employerPf: s.erPfM,
-            eps: s.epsM,
-            employerEpf: s.erEpfM,
-            pfWage: s.pfWage,
-          },
-          ytd: {
-            annualCtc: ctc,
-            annualTax: tax.total,
-            tdsDeductedTillDate: tax.monthly * Math.max(1, m - 3),
-          },
-          isFrozen: false,
-        };
-      }
     }
 
     const annualStructure: AnnualStructureView = {
@@ -403,25 +379,20 @@ export class SalaryService implements ISalaryService {
       annualTax: tax.total,
     };
 
-    const allMonths = fyMonths(currentMonthKey);
-    const frozenSlips = await this.salaryRepository.findFrozenHistory(subjectId);
-    const frozenMap = new Map<string, number>();
-    for (const fs of frozenSlips) {
-      frozenMap.set(fs.pay_month, Number(fs.net_pay));
-    }
-
+    const savedByMonth = new Map(savedSlips.map((row) => [row.month, row]));
+    const dojMonth = emp.dateOfJoining ? emp.dateOfJoining.slice(0, 7) : "1970-01";
+    const dolMonth = emp.dateOfLeaving ? emp.dateOfLeaving.slice(0, 7) : null;
     const history: PayslipHistoryItem[] = [];
-
-    for (const k of allMonths) {
+    for (const k of fyMonthKeys) {
       if (k < dojMonth) continue;
       if (dolMonth && k > dolMonth) continue;
-
-      if (frozenMap.has(k)) {
+      const saved = savedByMonth.get(k);
+      if (saved) {
         history.push({
           monthKey: k,
           monthLabel: monthLabel(k),
-          netPay: frozenMap.get(k)!,
-          status: "Paid",
+          netPay: saved.computed.figures.netPay,
+          status: saved.status === "paid" ? "Paid" : "Generated",
         });
       } else {
         const monthNet = k === targetMonth && slip ? slip.netPay : Math.max(0, s.grossM - (s.eePfM + 200 + tax.monthly));
@@ -433,15 +404,15 @@ export class SalaryService implements ISalaryService {
         });
       }
     }
-
     history.reverse();
 
     return {
-      isPlaceholderPay: comp?.isPlaceholder ?? false,
+      isAdmin,
+      isPlaceholderPay: pay.isPlaceholderPay,
       slip,
       annualStructure,
       history,
-      loan: loanView,
+      loan: pay.loan,
       company: {
         name: COMPANY_CONFIG.name,
         address: COMPANY_CONFIG.address,

@@ -3,6 +3,7 @@ import { createDepartmentsRouter } from './modules/departments/departments.route
 import { createReportsRouter } from './modules/reports/reports.routes';
 import { createPayoutRouter } from './modules/payout/payout.routes';
 import { createPayrollRouter } from './modules/payroll/payroll.routes';
+import { createBankAccountRouter } from './modules/bank-account/bank-account.routes';
 import { Router } from 'express';
 import { Container } from './container';
 import { createAttendanceRouter } from './modules/attendance/attendance.routes';
@@ -46,6 +47,7 @@ export const createApiRouter = (container: Container): Router => {
   router.use('/loans', createLoanRouter(container.loanController));
   router.use('/payouts', createPayoutRouter(container.payoutController));
   router.use('/payroll', createPayrollRouter(container.payrollController));
+  router.use('/bank-accounts', createBankAccountRouter(container.bankAccountController));
   router.use('/reports', createReportsRouter(container.reportsController));
   router.use('/company-policies', createCompanyPolicyRouter(container.companyPolicyController));
   router.use('/departments', createDepartmentsRouter(container.departmentsController));

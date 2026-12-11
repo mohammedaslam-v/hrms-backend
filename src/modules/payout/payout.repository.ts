@@ -101,20 +101,6 @@ export class PayoutRepository implements IPayoutRepository {
     );
   }
 
-  async updateEmployeeBankDetails(
-    employeeId: number,
-    bankName: string,
-    accountNo: string,
-    ifscCode: string,
-  ): Promise<void> {
-    await this.pool.execute(
-      `UPDATE hrms_employees
-         SET bank_name = ?, account_no = ?, ifsc_code = ?, updated_at = NOW()
-       WHERE id = ?`,
-      [bankName, accountNo, ifscCode, employeeId],
-    );
-  }
-
   async findActivePayout(
     payoutType: PayoutType,
     referenceId: string,

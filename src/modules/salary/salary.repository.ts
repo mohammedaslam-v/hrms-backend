@@ -1,7 +1,7 @@
 import { Pool, RowDataPacket } from "mysql2/promise";
+import { maskAccount } from "../../shared/bank-mask";
 import {
   EmployeeSalaryMeta,
-  FrozenPayslipRow,
   ISalaryRepository,
   LoanRow,
 } from "./salary.repository.interface";
@@ -23,7 +23,6 @@ interface EmpRow extends RowDataPacket {
   employment_type: string;
 }
 
-interface SlipRow extends RowDataPacket, FrozenPayslipRow {}
 interface LRow extends RowDataPacket, LoanRow {}
 interface PushRow extends RowDataPacket {
   reference_id: string;
@@ -37,11 +36,13 @@ export class SalaryRepository implements ISalaryRepository {
 
   async findEmployeeMeta(employeeId: number): Promise<EmployeeSalaryMeta | null> {
     const [rows] = await this.pool.execute<EmpRow[]>(
-      `SELECT id, employee_code, full_name, designation, department,
-              date_of_joining, date_of_leaving, pan, uan, account_no, ifsc_code,
-              work_state, employment_type
-         FROM hrms_employees
-        WHERE id = ?`,
+      `SELECT e.id, e.employee_code, e.full_name, e.designation,
+              COALESCE(d.name, e.department) AS department,
+              e.date_of_joining, e.date_of_leaving, e.pan, e.uan, e.account_no, e.ifsc_code,
+              e.work_state, e.employment_type
+         FROM hrms_employees e
+         LEFT JOIN departments d ON d.id = e.department_id
+        WHERE e.id = ?`,
       [employeeId],
     );
     const r = rows[0];
@@ -62,39 +63,12 @@ export class SalaryRepository implements ISalaryRepository {
       dateOfLeaving: r.date_of_leaving,
       pan: r.pan || "PENDING",
       uan: r.uan || "—",
-      bankAccount: r.account_no || "—",
+      // Slips are printed and emailed: last four digits only.
+      bankAccount: maskAccount(r.account_no) ?? "—",
       ifsc: r.ifsc_code || "—",
       workState: r.work_state || "Karnataka",
       isContractor,
     };
-  }
-
-  async findFrozenPayslip(employeeId: number, payMonth: string): Promise<FrozenPayslipRow | null> {
-    const [rows] = await this.pool.execute<SlipRow[]>(
-      `SELECT id, payroll_run_id, employee_id, pay_month, month_days, payable_days,
-              lop_days, basic, hra, special_allowance, gross, pf_wage,
-              employee_pf, employer_pf, eps, employer_epf, professional_tax,
-              tds, loan_emi, total_deductions, net_pay, computation
-         FROM hrms_payslips
-        WHERE employee_id = ? AND pay_month = ?
-        LIMIT 1`,
-      [employeeId, payMonth],
-    );
-    return rows[0] || null;
-  }
-
-  async findFrozenHistory(employeeId: number): Promise<FrozenPayslipRow[]> {
-    const [rows] = await this.pool.execute<SlipRow[]>(
-      `SELECT id, payroll_run_id, employee_id, pay_month, month_days, payable_days,
-              lop_days, basic, hra, special_allowance, gross, pf_wage,
-              employee_pf, employer_pf, eps, employer_epf, professional_tax,
-              tds, loan_emi, total_deductions, net_pay, computation
-         FROM hrms_payslips
-        WHERE employee_id = ?
-        ORDER BY pay_month DESC`,
-      [employeeId],
-    );
-    return rows;
   }
 
   async findActiveLoans(employeeId: number): Promise<LoanRow[]> {

@@ -1,177 +1,114 @@
-import { Request, Response, NextFunction } from 'express';
-import { IPayoutService } from './payout.service.interface';
+import { Request, RequestHandler } from 'express';
+import { AuthenticatedRequest } from '../../middlewares/auth.middleware';
 import { ApiError } from '../../utils/api-error';
+import { asyncHandler } from '../../utils/async-handler';
+import { IPayoutService } from './payout.service.interface';
 
 export class PayoutController {
   constructor(private readonly payoutService: IPayoutService) {}
 
-  pushSalaryPayouts = async (
-    req: Request,
-    res: Response,
-    next: NextFunction
-  ): Promise<void> => {
-    try {
-      const adminId = (req as any).user?.id || (req as any).user?.employeeId;
-      const { month, employeeIds, mode } = req.body;
-
-      if (!month || !Array.isArray(employeeIds) || employeeIds.length === 0) {
-        throw ApiError.badRequest('month (YYYY-MM-01) and non-empty employeeIds array are required.');
-      }
-
-      const result = await this.payoutService.pushSalaryPayouts(
-        { month, employeeIds, mode },
-        adminId
-      );
-
-      res.status(200).json({ success: true, data: result });
-    } catch (err) {
-      next(err);
+  private adminIdFrom(req: Request): number {
+    const employeeId = (req as AuthenticatedRequest).employeeId;
+    if (!Number.isInteger(employeeId) || employeeId <= 0) {
+      throw new ApiError(401, 'Sign in to continue.');
     }
-  };
+    return employeeId;
+  }
 
-  pushSingleSalary = async (
-    req: Request,
-    res: Response,
-    next: NextFunction
-  ): Promise<void> => {
-    try {
-      const adminId = (req as any).user?.id || (req as any).user?.employeeId;
-      const { employeeId, month, mode } = req.body;
+  pushSalaryPayouts: RequestHandler = asyncHandler(async (req, res) => {
+    const adminId = this.adminIdFrom(req);
+    const { month, employeeIds, mode, challengeId, otp } = req.body ?? {};
 
-      if (!employeeId || !month) {
-        throw ApiError.badRequest('employeeId and month (YYYY-MM-01) are required.');
-      }
-
-      const result = await this.payoutService.pushSingleSalaryPayout(
-        Number(employeeId),
-        String(month),
-        adminId,
-        mode
-      );
-
-      res.status(200).json({ success: true, data: result });
-    } catch (err) {
-      next(err);
+    if (!month || !Array.isArray(employeeIds) || employeeIds.length === 0) {
+      throw ApiError.badRequest('month (YYYY-MM-01) and non-empty employeeIds array are required.');
     }
-  };
 
-    requestOtp = async (
-    req: Request,
-    res: Response,
-    next: NextFunction
-  ): Promise<void> => {
-    try {
-      const adminId = (req as any).employeeId || (req as any).user?.id || 1;
-      const result = await this.payoutService.requestPayoutOtp(adminId, req.ip ?? null);
-      res.status(200).json({ success: true, data: result });
-    } catch (err) {
-      next(err);
+    const result = await this.payoutService.pushSalaryPayouts(
+      { month, employeeIds, mode, challengeId, otp },
+      adminId,
+    );
+
+    res.status(200).json({ success: true, data: result });
+  });
+
+  pushSingleSalary: RequestHandler = asyncHandler(async (req, res) => {
+    const adminId = this.adminIdFrom(req);
+    const { employeeId, month, mode, challengeId, otp } = req.body ?? {};
+
+    if (!employeeId || !month) {
+      throw ApiError.badRequest('employeeId and month (YYYY-MM-01) are required.');
     }
-  };
 
-  pushLoanDisbursement = async (
-    req: Request,
-    res: Response,
-    next: NextFunction
-  ): Promise<void> => {
-    try {
-      const adminId = (req as any).employeeId || (req as any).user?.id || 1;
-      const { loanId, challengeId, otp, mode } = req.body;
+    const result = await this.payoutService.pushSingleSalaryPayout(
+      {
+        employeeId: Number(employeeId),
+        month: String(month),
+        mode,
+        challengeId,
+        otp,
+      },
+      adminId,
+    );
 
-      if (!loanId) {
-        throw ApiError.badRequest('loanId is required.');
-      }
+    res.status(200).json({ success: true, data: result });
+  });
 
-      const result = await this.payoutService.pushLoanDisbursement(
-        { loanId: Number(loanId), challengeId, otp, mode },
-        adminId
-      );
+  requestOtp: RequestHandler = asyncHandler(async (req, res) => {
+    const adminId = this.adminIdFrom(req);
+    const result = await this.payoutService.requestPayoutOtp(adminId, req.ip ?? null);
+    res.status(200).json({ success: true, data: result });
+  });
 
-      res.status(200).json({ success: true, data: result });
-    } catch (err) {
-      next(err);
+  pushLoanDisbursement: RequestHandler = asyncHandler(async (req, res) => {
+    const adminId = this.adminIdFrom(req);
+    const { loanId, challengeId, otp, mode } = req.body ?? {};
+
+    if (!loanId) {
+      throw ApiError.badRequest('loanId is required.');
     }
-  };
 
-  pushReimbursementDisbursement = async (
-    req: Request,
-    res: Response,
-    next: NextFunction
-  ): Promise<void> => {
-    try {
-      const adminId = (req as any).employeeId || (req as any).user?.id || 1;
-      const { claimId, approvedAmount, challengeId, otp, mode } = req.body;
+    const result = await this.payoutService.pushLoanDisbursement(
+      { loanId: Number(loanId), challengeId, otp, mode },
+      adminId,
+    );
 
-      if (!claimId) {
-        throw ApiError.badRequest('claimId is required.');
-      }
+    res.status(200).json({ success: true, data: result });
+  });
 
-      const result = await this.payoutService.pushReimbursementDisbursement(
-        { claimId: Number(claimId), approvedAmount, challengeId, otp, mode },
-        adminId
-      );
+  pushReimbursementDisbursement: RequestHandler = asyncHandler(async (req, res) => {
+    const adminId = this.adminIdFrom(req);
+    const { claimId, approvedAmount, challengeId, otp, mode } = req.body ?? {};
 
-      res.status(200).json({ success: true, data: result });
-    } catch (err) {
-      next(err);
+    if (!claimId) {
+      throw ApiError.badRequest('claimId is required.');
     }
-  };
 
-  importCsv = async (
-    req: Request,
-    res: Response,
-    next: NextFunction
-  ): Promise<void> => {
-    try {
-      const { csvContent } = req.body;
-      if (!csvContent || typeof csvContent !== 'string') {
-        throw ApiError.badRequest('csvContent string is required.');
-      }
+    const result = await this.payoutService.pushReimbursementDisbursement(
+      { claimId: Number(claimId), approvedAmount, challengeId, otp, mode },
+      adminId,
+    );
 
-      const result = await this.payoutService.reconcileFromCsv(csvContent);
-      res.status(200).json({ success: true, data: result });
-    } catch (err) {
-      next(err);
+    res.status(200).json({ success: true, data: result });
+  });
+
+  importCsv: RequestHandler = asyncHandler(async (req, res) => {
+    const adminId = this.adminIdFrom(req);
+    const { csvContent } = req.body ?? {};
+    if (!csvContent || typeof csvContent !== 'string') {
+      throw ApiError.badRequest('csvContent string is required.');
     }
-  };
 
-  handleWebhook = async (
-    req: Request,
-    res: Response,
-    next: NextFunction
-  ): Promise<void> => {
-    try {
-      const event = req.body?.event || 'payout.updated';
-      const payload = req.body?.payload || req.body;
+    const result = await this.payoutService.reconcileFromCsv(csvContent, adminId);
+    res.status(200).json({ success: true, data: result });
+  });
 
-      const result = await this.payoutService.processWebhook(event, payload);
-      res.status(200).json({ success: true, result });
-    } catch (err) {
-      next(err);
-    }
-  };
+  handleWebhook: RequestHandler = asyncHandler(async (req, res) => {
+    const event = req.body?.event || 'payout.updated';
+    const payload = req.body?.payload || req.body;
+    const signature = req.get('x-razorpay-signature') ?? undefined;
+    const rawBody = (req as Request & { rawBody?: Buffer }).rawBody;
 
-  updateBankDetails = async (
-    req: Request,
-    res: Response,
-    next: NextFunction
-  ): Promise<void> => {
-    try {
-      const { employeeId, bankName, accountNo, ifscCode } = req.body;
-      if (!employeeId || !bankName || !accountNo || !ifscCode) {
-        throw ApiError.badRequest('employeeId, bankName, accountNo, and ifscCode are required.');
-      }
-
-      await this.payoutService.updateEmployeeBankDetails(
-        Number(employeeId),
-        String(bankName),
-        String(accountNo),
-        String(ifscCode)
-      );
-
-      res.status(200).json({ success: true, message: 'Bank details updated successfully.' });
-    } catch (err) {
-      next(err);
-    }
-  };
+    const result = await this.payoutService.processWebhook(event, payload, signature, rawBody);
+    res.status(200).json({ success: true, result });
+  });
 }

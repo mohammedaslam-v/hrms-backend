@@ -52,6 +52,16 @@ export interface EmployeeBankMeta {
 export interface PushSalaryPayoutDto {
   month: string;
   employeeIds: number[];
+  challengeId?: string;
+  otp?: string;
+  mode?: PayoutMode;
+}
+
+export interface PushSingleSalaryPayoutDto {
+  employeeId: number;
+  month: string;
+  challengeId?: string;
+  otp?: string;
   mode?: PayoutMode;
 }
 

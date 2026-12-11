@@ -21,6 +21,10 @@ export interface SalarySlipEarnings {
    * day taken back). Included in gross. Zero on most slips.
    */
   arrears: number;
+  /** One-off amounts HR added for the month. Included in gross; no PF on them. */
+  incentive: number;
+  bonus: number;
+  otherEarnings: { label: string; amount: number }[];
   gross: number;
 }
 
@@ -28,7 +32,10 @@ export interface SalarySlipDeductions {
   employeePf: number;
   professionalTax: number;
   tds: number;
+  /** Extra TDS the month's one-off earnings cause. */
+  oneOffTds: number;
   loanEmi: number;
+  otherDeductions: { label: string; amount: number }[];
   total: number;
 }
 
@@ -62,6 +69,7 @@ export interface SalarySlip {
   netPayWords: string;
   employer: SalarySlipEmployer;
   ytd: SalarySlipYtd;
+  status: "Paid" | "Provisional";
   isFrozen: boolean;
 }
 
@@ -118,6 +126,7 @@ export interface CompanyConfig {
 }
 
 export interface MySalaryView {
+  isAdmin: boolean;
   slip: SalarySlip | null;
   annualStructure: AnnualStructureView;
   history: PayslipHistoryItem[];

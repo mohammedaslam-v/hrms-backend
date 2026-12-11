@@ -67,6 +67,19 @@ export const env = {
     webhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET ?? '',
     mode: (process.env.RAZORPAY_MODE ?? 'mock') as 'live' | 'test' | 'mock',
   },
+  payroll: {
+    /** Real salary payouts from Payroll. Off until the Razorpay webhook secret is live. Mock mode ignores it. */
+    salaryPushEnabled: process.env.SALARY_PUSH_ENABLED === 'true',
+  },
+  bank: {
+    /** Hours a changed salary account waits before it can be paid, unless a second admin approves. */
+    changeWaitHours: Number.parseInt(process.env.BANK_CHANGE_WAIT_HOURS ?? '48', 10),
+    /** Comma-separated HR addresses told about every bank change (the employee is always told). */
+    alertEmails: (process.env.BANK_ALERT_EMAILS ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+  },
   gcs: {
     /**
      * Unset means "write to ./uploads", which is what local development wants —

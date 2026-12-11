@@ -3,11 +3,22 @@ import { IPayoutService } from './payout.service.interface';
 import { IOtpService } from '../auth/otp.service.interface';
 import { IAuthService } from '../auth/auth.service.interface';
 import { IReimbursementRepository } from '../reimbursement/reimbursement.repository.interface';
+import { IPayrollRepository } from '../payroll/payroll.repository.interface';
+import { IBankAccountService } from '../bank-account/bank-account.service.interface';
+import { SALARY_PUSH_OFF_MESSAGE, isSalaryPushAllowed } from '../../shared/salary-push-switch';
+import {
+  computeSlip,
+  isMonthKey,
+  isSlipPayable,
+  isSlipStale,
+  payBlocker,
+} from '../payroll/payroll.domain';
 import {
   RequestPayoutOtpResponseDto,
   PushLoanPayoutDto,
   PushReimbursementPayoutDto,
   PushReimbursementResponseDto,
+  PushSingleSalaryPayoutDto,
 } from './payout.model';
 import { IPayoutRepository } from './payout.repository.interface';
 import { ISalaryService } from '../salary/salary.service.interface';
@@ -40,6 +51,11 @@ const narrationOf = (text: string): string =>
     .trim()
     .substring(0, 30);
 
+/** HRMS test logins: employee code starting TEST, or a work email containing "test". */
+const isTestAccount = (meta: { employeeCode: string; workEmail?: string | null }): boolean =>
+  meta.employeeCode.startsWith('TEST') ||
+  Boolean(meta.workEmail && meta.workEmail.toLowerCase().includes('test'));
+
 export class PayoutService implements IPayoutService {
   constructor(
     private readonly payoutRepository: IPayoutRepository,
@@ -47,14 +63,22 @@ export class PayoutService implements IPayoutService {
     private readonly otpService?: IOtpService,
     private readonly authService?: IAuthService,
     private readonly reimbursementRepository?: IReimbursementRepository,
+    private readonly payrollRepository?: IPayrollRepository,
+    private readonly bankAccountService?: IBankAccountService,
+    private readonly config?: {
+      webhookSecret?: string;
+      razorpayMode?: 'live' | 'test' | 'mock';
+      /** Overrides the RAZORPAY_KEY/RAZORPAY_SECRET check (tests only). */
+      keysConfigured?: boolean;
+      /** Overrides SALARY_PUSH_ENABLED (tests only). */
+      salaryPushEnabled?: boolean;
+    },
   ) {}
 
   private isMockMode(): boolean {
-    return (
-      env.razorpay.mode === 'mock' ||
-      !env.razorpay.key ||
-      !env.razorpay.secret
-    );
+    const mode = this.config?.razorpayMode ?? env.razorpay.mode;
+    const hasKeys = this.config?.keysConfigured ?? Boolean(env.razorpay.key && env.razorpay.secret);
+    return mode === 'mock' || !hasKeys;
   }
 
   private getAuthHeader(): string {
@@ -62,6 +86,86 @@ export class PayoutService implements IPayoutService {
       'Basic ' +
       Buffer.from(`${env.razorpay.key}:${env.razorpay.secret}`).toString('base64')
     );
+  }
+
+  private async assertAdmin(adminId: number): Promise<void> {
+    if (!Number.isInteger(adminId) || adminId <= 0) {
+      throw new ApiError(401, 'Sign in to continue.');
+    }
+    if (this.authService) {
+      const viewer = await this.authService.getCurrentEmployee(adminId);
+      if (!viewer.tiers.includes('admin')) {
+        throw ApiError.forbidden('Only administrators can authorize payouts.');
+      }
+    }
+  }
+
+  /**
+   * No money to an account that was just changed: it waits (BANK_CHANGE_WAIT_HOURS)
+   * unless a second admin approved the change. Checked before every push.
+   */
+  private async assertBankSettled(employeeId: number): Promise<void> {
+    if (!this.bankAccountService) {
+      throw new Error('Bank account service is not wired.');
+    }
+    await this.bankAccountService.assertPayable(employeeId);
+  }
+
+  /** Refused before the OTP is checked, so a code is not burned on a switched-off push. */
+  private assertSalaryPushAllowed(): void {
+    const allowed = isSalaryPushAllowed({
+      enabled: this.config?.salaryPushEnabled,
+      razorpayMode: this.config?.razorpayMode,
+      keysConfigured: this.config?.keysConfigured,
+    });
+    if (!allowed) throw new ApiError(403, SALARY_PUSH_OFF_MESSAGE);
+  }
+
+  private async verifyStepUpOtp(
+    adminId: number,
+    challengeId?: string,
+    otp?: string,
+  ): Promise<void> {
+    if (!challengeId || !otp) {
+      throw ApiError.badRequest('Admin authorization OTP is required to disburse funds.');
+    }
+    if (!this.otpService) {
+      throw new Error('OTP service is not configured.');
+    }
+    const ownerId = await this.otpService.verify(challengeId, otp, 'step_up');
+    if (ownerId !== adminId) {
+      throw new ApiError(401, 'That code is not valid or has expired.');
+    }
+  }
+
+  private verifyWebhookSignature(
+    signature: string | undefined,
+    rawBody: Buffer | string | undefined,
+  ): void {
+    const secret = this.config?.webhookSecret ?? env.razorpay.webhookSecret;
+    if (!secret) {
+      // Only mock mode (no real money) may run without a secret. Anywhere else an
+      // unsigned call could mark a payout paid, so refuse; Razorpay retries later.
+      if (this.isMockMode()) {
+        console.warn('[RAZORPAY WEBHOOK] RAZORPAY_WEBHOOK_SECRET is not set; accepted because mode is mock.');
+        return;
+      }
+      console.error('[RAZORPAY WEBHOOK] RAZORPAY_WEBHOOK_SECRET is not set; webhook refused.');
+      throw new ApiError(503, 'Webhook is not configured.');
+    }
+
+    if (!signature || rawBody === undefined) {
+      throw new ApiError(401, 'Missing webhook signature.');
+    }
+
+    const expected = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+    const provided = signature.trim().toLowerCase();
+    if (
+      provided.length !== expected.length ||
+      !crypto.timingSafeEqual(Buffer.from(provided), Buffer.from(expected))
+    ) {
+      throw new ApiError(401, 'Invalid webhook signature.');
+    }
   }
 
   async ensureEmployeeFundAccount(
@@ -156,105 +260,157 @@ export class PayoutService implements IPayoutService {
   }
 
   async pushSingleSalaryPayout(
+    dto: PushSingleSalaryPayoutDto,
+    adminId: number,
+  ): Promise<PushSalaryResultItem> {
+    await this.assertAdmin(adminId);
+    this.assertSalaryPushAllowed();
+    await this.verifyStepUpOtp(adminId, dto.challengeId, dto.otp);
+    return this.pushOneSavedSlip(dto.employeeId, dto.month, adminId, dto.mode || 'NEFT');
+  }
+
+  private async pushOneSavedSlip(
     employeeId: number,
     month: string,
     adminId: number,
     mode: PayoutMode = 'NEFT',
   ): Promise<PushSalaryResultItem> {
+    const monthKey = String(month).slice(0, 7);
+    if (!isMonthKey(monthKey)) {
+      throw ApiError.badRequest('Month must be YYYY-MM or YYYY-MM-01.');
+    }
+    const monthDate = `${monthKey}-01`;
+
+    if (!this.payrollRepository) {
+      throw new Error('Payroll repository not wired.');
+    }
+
     const meta = await this.payoutRepository.findEmployeeBankMeta(employeeId);
     if (!meta) {
       throw ApiError.notFound(`Employee ${employeeId} not found`);
     }
+    // Real money never goes to test accounts. Mock mode allows them so payroll can be tested locally.
+    if (isTestAccount(meta) && !this.isMockMode()) {
+      throw ApiError.badRequest('Bank disbursements are permanently disabled for test accounts.');
+    }
+    await this.assertBankSettled(employeeId);
 
-    // Check for existing active payout for this month
-    const existing = await this.payoutRepository.findActivePayout(
+    const [run, slip] = await Promise.all([
+      this.payrollRepository.findRun(monthKey),
+      this.payrollRepository.findSlip(employeeId, monthKey),
+    ]);
+    if (!run || !slip) {
+      throw ApiError.badRequest('Not calculated yet. Refresh the month first.');
+    }
+    if (run.status === 'closed') {
+      throw ApiError.badRequest('This month is closed.');
+    }
+    if (!isSlipPayable(slip.status)) {
+      throw ApiError.badRequest(`This slip is ${slip.status.replace('_', ' ')}.`);
+    }
+
+    const [got, adjustments] = await Promise.all([
+      this.salaryService.slipInputsFor(employeeId, monthKey),
+      this.payrollRepository.adjustmentsFor(employeeId, monthKey),
+    ]);
+    if (!got) {
+      throw ApiError.badRequest('This person was not employed in that month.');
+    }
+
+    const blocker = payBlocker(slip.status, slip.computed.figures, got.isPlaceholderPay);
+    if (blocker) {
+      throw ApiError.badRequest(blocker);
+    }
+
+    const fresh = computeSlip(got.inputs, adjustments);
+    if (isSlipStale(slip.computed.figures, fresh.figures)) {
+      throw ApiError.badRequest('Changed since last Refresh. Refresh the month first.');
+    }
+
+    const existingActive = await this.payoutRepository.findActivePayout(
       'salary',
-      month,
-      employeeId
-    );
-    if (existing) {
-      return {
-        employeeId,
-        employeeCode: meta.employeeCode,
-        fullName: meta.fullName,
-        amount: existing.amount,
-        payoutId: existing.id,
-        razorpayPayoutId: existing.razorpayPayoutId,
-        status: existing.status,
-      };
-    }
-
-    // 1. Calculate net salary. `month` arrives as YYYY-MM-01 (it is also the
-    // payout's reference_id); the salary engine takes YYYY-MM and falls back to
-    // the CURRENT month for anything else — which would pay the wrong slip.
-    const salaryView = await this.salaryService.getMySalary(
-      adminId,
+      monthDate,
       employeeId,
-      month.slice(0, 7)
     );
-    if (!salaryView.slip) {
-      throw ApiError.badRequest(
-        `Could not generate salary slip for ${meta.fullName} for ${month}`
-      );
-    }
-    // Dummy pay was loaded so every compensation card has something to edit.
-    // It must never reach a bank account: the bulk push reports this as a
-    // failed row and carries on with everyone else.
-    if (salaryView.isPlaceholderPay) {
-      throw ApiError.badRequest(
-        `${meta.fullName}'s salary is still a placeholder. Enter the real compensation on their page before paying.`
-      );
-    }
-    const netPay = salaryView.slip.netPay;
-    if (netPay <= 0) {
-      throw ApiError.badRequest(
-        `Net pay for ${meta.fullName} is ₹${netPay}. Payout skipped.`
-      );
+    if (existingActive) {
+      throw ApiError.conflict('An active payout already exists for this month.');
     }
 
-    // 2. Ensure Contact & Fund Account
+    // Ensure Contact & Fund Account before taking the processing lock so missing
+    // bank details do not strand the slip in `processing`.
     const { contactId, fundAccountId } =
       await this.ensureEmployeeFundAccount(employeeId);
 
-    // 3. Create Payout entry in DB with 'queued'
+    // Atomic double-pay guard: only one concurrent push can move draft/failed -> processing.
+    const lock = await this.payrollRepository.lockSlipForPayout(employeeId, monthKey);
+    if (!lock.ok) {
+      if (lock.reason === 'closed') throw ApiError.badRequest('This month is closed.');
+      if (lock.reason === 'no_run' || lock.reason === 'not_found') {
+        throw ApiError.badRequest('Not calculated yet. Refresh the month first.');
+      }
+      throw ApiError.conflict(`This slip is ${(lock.status ?? 'unavailable').replace('_', ' ')}.`);
+    }
+
+    const lockedSlip = lock.slip;
+    const netPay = lockedSlip.computed.figures.netPay;
+
+    // Create Payout entry in DB
     const idempotencyKey = crypto.randomUUID();
     const amountPaise = Math.round(netPay * 100);
-    const monthShort = new Date(month).toLocaleString('en-US', {
+    const monthShort = new Date(`${monthKey}-01T00:00:00Z`).toLocaleString('en-US', {
       month: 'short',
       year: 'numeric',
+      timeZone: 'UTC',
     });
     const narration = narrationOf(`Bambinos Salary ${monthShort}`);
 
-    const record = await this.payoutRepository.createPayout({
-      payoutType: 'salary',
-      referenceId: month,
-      employeeId,
-      adminId,
-      amount: netPay,
-      amountPaise,
-      razorpayPayoutId: null,
-      razorpayContactId: contactId,
-      razorpayFundAccountId: fundAccountId,
-      status: 'processing',
-      mode,
-      purpose: 'salary',
-      narration,
-      utr: null,
-      failureReason: null,
-      failureDescription: null,
-      failureSource: null,
-      idempotencyKey,
-    });
+    // Until Razorpay is called no money has moved, so any failure here puts the
+    // slip back to its earlier status instead of leaving it stuck in `processing`.
+    const statusBeforeLock: 'draft' | 'failed' = slip.status === 'failed' ? 'failed' : 'draft';
+    let record: PayoutRecord | null = null;
+    try {
+      record = await this.payoutRepository.createPayout({
+        payoutType: 'salary',
+        referenceId: monthDate,
+        employeeId,
+        adminId,
+        amount: netPay,
+        amountPaise,
+        razorpayPayoutId: null,
+        razorpayContactId: contactId,
+        razorpayFundAccountId: fundAccountId,
+        status: 'processing',
+        mode,
+        purpose: 'salary',
+        narration,
+        utr: null,
+        failureReason: null,
+        failureDescription: null,
+        failureSource: null,
+        idempotencyKey,
+      });
 
-    // Saved before any money moves: the next month's arrears or recovery is
-    // measured against exactly what this slip deducted and paid back.
-    await this.payoutRepository.saveSalarySnapshot(record.id, {
-      lopDays: salaryView.slip.lopDays,
-      lopRate: salaryView.slip.lopRate,
-      arrearsAmount: salaryView.slip.earnings.arrears,
-    });
+      await this.payrollRepository.linkSlipPayout(lockedSlip.id, record.id);
 
-    // 4. Send to Razorpay
+      // Saved before any money moves: uses the slip's actual LOP (including HR override)
+      // so next month's arrears/recovery match what was paid.
+      await this.payoutRepository.saveSalarySnapshot(record.id, {
+        lopDays: lockedSlip.computed.lopDays,
+        lopRate: lockedSlip.computed.figures.lopRate,
+        arrearsAmount: lockedSlip.computed.figures.arrears,
+      });
+    } catch (err) {
+      if (record) {
+        // Close the half-made payout row so it does not block the next push as "active".
+        await this.payoutRepository
+          .updatePayoutRazorpayInfo(record.id, `err_${Date.now()}`, 'failed', 'INTERNAL_ERROR', 'Not sent to the bank.')
+          .catch(() => undefined);
+      }
+      await this.payrollRepository.releaseSlipLock(lockedSlip.id, statusBeforeLock).catch(() => undefined);
+      throw err;
+    }
+
+    // Send to Razorpay
     let razorpayPayoutId: string;
     let finalStatus: PayoutStatus = 'processing';
     let failureReason: string | null = null;
@@ -309,6 +465,35 @@ export class PayoutService implements IPayoutService {
       failureDesc
     );
 
+    await this.payrollRepository.recordAudit(adminId, 'payroll.pushed', 'payroll_slip', lockedSlip.id, {
+      employeeId,
+      month: monthKey,
+      payoutId: record.id,
+      status: finalStatus,
+    });
+
+    if (finalStatus === 'failed' || finalStatus === 'rejected') {
+      const changed = await this.payrollRepository.markSlipPayoutOutcome(record.id, 'failed');
+      if (changed) {
+        await this.payrollRepository.recordAudit(adminId, 'payroll.payout_failed', 'payroll_slip', changed.slipId, {
+          employeeId: changed.employeeId,
+          month: changed.month,
+          payoutId: record.id,
+          status: finalStatus,
+        });
+      }
+    } else if (finalStatus === 'processed') {
+      const changed = await this.payrollRepository.markSlipPayoutOutcome(record.id, 'paid');
+      if (changed) {
+        await this.payrollRepository.recordAudit(adminId, 'payroll.paid', 'payroll_slip', changed.slipId, {
+          employeeId: changed.employeeId,
+          month: changed.month,
+          payoutId: record.id,
+          status: finalStatus,
+        });
+      }
+    }
+
     return {
       employeeId,
       employeeCode: meta.employeeCode,
@@ -325,6 +510,10 @@ export class PayoutService implements IPayoutService {
     dto: PushSalaryPayoutDto,
     adminId: number,
   ): Promise<PushSalaryResponseDto> {
+    await this.assertAdmin(adminId);
+    this.assertSalaryPushAllowed();
+    await this.verifyStepUpOtp(adminId, dto.challengeId, dto.otp);
+
     const items: PushSalaryResultItem[] = [];
     let totalSuccess = 0;
     let totalFailed = 0;
@@ -332,7 +521,7 @@ export class PayoutService implements IPayoutService {
 
     for (const employeeId of dto.employeeIds) {
       try {
-        const res = await this.pushSingleSalaryPayout(
+        const res = await this.pushOneSavedSlip(
           employeeId,
           dto.month,
           adminId,
@@ -372,12 +561,7 @@ export class PayoutService implements IPayoutService {
     adminId: number,
     ipAddress: string | null,
   ): Promise<RequestPayoutOtpResponseDto> {
-    if (this.authService) {
-      const viewer = await this.authService.getCurrentEmployee(adminId);
-      if (!viewer.tiers.includes('admin')) {
-        throw ApiError.forbidden('Only administrators can authorize payouts.');
-      }
-    }
+    await this.assertAdmin(adminId);
 
     const meta = await this.payoutRepository.findEmployeeBankMeta(adminId);
     const email = meta?.workEmail;
@@ -408,13 +592,8 @@ export class PayoutService implements IPayoutService {
   ): Promise<PushLoanResponseDto> {
     const { loanId, challengeId, otp, mode = 'NEFT' } = dto;
 
-    if (!challengeId || !otp) {
-      throw ApiError.badRequest('Admin authorization OTP is required to disburse loan funds.');
-    }
-
-    if (this.otpService) {
-      await this.otpService.verify(challengeId, otp, 'step_up');
-    }
+    await this.assertAdmin(adminId);
+    await this.verifyStepUpOtp(adminId, challengeId, otp);
 
     const loan = await this.payoutRepository.findLoanById(loanId);
     if (!loan) {
@@ -430,9 +609,10 @@ export class PayoutService implements IPayoutService {
       throw ApiError.notFound(`Employee for loan ${loanId} not found`);
     }
 
-    if (meta.employeeCode.startsWith('TEST') || (meta.workEmail && meta.workEmail.toLowerCase().includes('test'))) {
+    if (isTestAccount(meta)) {
       throw ApiError.badRequest('Bank disbursements are permanently disabled for test accounts.');
     }
+    await this.assertBankSettled(loan.employeeId);
 
     // 1. Ensure Contact & Fund Account
     const { contactId, fundAccountId } =
@@ -546,13 +726,8 @@ export class PayoutService implements IPayoutService {
   ): Promise<PushReimbursementResponseDto> {
     const { claimId, challengeId, otp, mode = 'NEFT' } = dto;
 
-    if (!challengeId || !otp) {
-      throw ApiError.badRequest('Admin authorization OTP is required to disburse reimbursement funds.');
-    }
-
-    if (this.otpService) {
-      await this.otpService.verify(challengeId, otp, 'step_up');
-    }
+    await this.assertAdmin(adminId);
+    await this.verifyStepUpOtp(adminId, challengeId, otp);
 
     if (!this.reimbursementRepository) {
       throw new Error('Reimbursement repository not wired.');
@@ -576,6 +751,9 @@ export class PayoutService implements IPayoutService {
       throw ApiError.badRequest('A valid payout amount greater than ₹0 is required.');
     }
 
+    // Before anything is written: a claim must not turn Approved and then fail on the bank check.
+    await this.assertBankSettled(claim.employeeId);
+
     // If claim was still Pending, mark it Approved
     if (claim.status === 'Pending') {
       await this.reimbursementRepository.updateDecision(claimId, {
@@ -592,7 +770,7 @@ export class PayoutService implements IPayoutService {
       throw ApiError.notFound(`Employee bank details not found for employee ${claim.employeeId}`);
     }
 
-    if (meta.employeeCode.startsWith('TEST') || (meta.workEmail && meta.workEmail.toLowerCase().includes('test'))) {
+    if (isTestAccount(meta)) {
       throw ApiError.badRequest('Bank disbursements are permanently disabled for test accounts.');
     }
 
@@ -699,10 +877,80 @@ export class PayoutService implements IPayoutService {
       utr: null,
     };
   }
+  private async applyOutcomeToLinkedRecords(
+    updated: PayoutRecord,
+    status: string,
+  ): Promise<void> {
+    if (updated.payoutType === 'loan') {
+      const loanId = Number(updated.referenceId);
+      if (loanId > 0) {
+        if (status === 'processed') {
+          await this.payoutRepository.updateLoanDisbursement(
+            loanId,
+            updated.id,
+            'active',
+          );
+        } else if (status === 'failed' || status === 'reversed') {
+          await this.payoutRepository.updateLoanDisbursement(
+            loanId,
+            updated.id,
+            'disbursement_failed',
+          );
+        }
+      }
+      return;
+    }
+
+    if (updated.payoutType === 'salary' && this.payrollRepository) {
+      if (status === 'processed') {
+        const changed = await this.payrollRepository.markSlipPayoutOutcome(updated.id, 'paid');
+        if (changed) {
+          await this.payrollRepository.recordAudit(
+            updated.adminId,
+            'payroll.paid',
+            'payroll_slip',
+            changed.slipId,
+            {
+              employeeId: changed.employeeId,
+              month: changed.month,
+              payoutId: updated.id,
+              status,
+            },
+          );
+        }
+      } else if (
+        status === 'failed' ||
+        status === 'rejected' ||
+        status === 'cancelled' ||
+        status === 'reversed'
+      ) {
+        const changed = await this.payrollRepository.markSlipPayoutOutcome(updated.id, 'failed');
+        if (changed) {
+          await this.payrollRepository.recordAudit(
+            updated.adminId,
+            'payroll.payout_failed',
+            'payroll_slip',
+            changed.slipId,
+            {
+              employeeId: changed.employeeId,
+              month: changed.month,
+              payoutId: updated.id,
+              status,
+            },
+          );
+        }
+      }
+    }
+  }
+
   async processWebhook(
     _event: string,
     payload: any,
+    signature?: string,
+    rawBody?: Buffer | string,
   ): Promise<{ handled: boolean; message: string }> {
+    this.verifyWebhookSignature(signature, rawBody);
+
     const entity = payload?.payout?.entity || payload?.entity || payload;
     const payoutId = entity?.id;
     const status = entity?.status;
@@ -712,6 +960,20 @@ export class PayoutService implements IPayoutService {
 
     if (!payoutId || !status) {
       return { handled: false, message: 'Missing payout id or status in payload' };
+    }
+
+    const existing = await this.payoutRepository.findPayoutByRazorpayId(payoutId);
+    if (!existing) {
+      return { handled: false, message: `Payout ${payoutId} not found in database` };
+    }
+
+    // Repeated identical event changes nothing.
+    if (existing.status === status && (!utr || existing.utr === utr)) {
+      await this.applyOutcomeToLinkedRecords(existing, status);
+      return {
+        handled: true,
+        message: `Payout ${payoutId} already ${status}`,
+      };
     }
 
     const updated = await this.payoutRepository.updatePayoutStatusByRazorpayId(
@@ -726,25 +988,7 @@ export class PayoutService implements IPayoutService {
       return { handled: false, message: `Payout ${payoutId} not found in database` };
     }
 
-    // If this payout was a loan disbursement, update the loan status
-    if (updated.payoutType === 'loan') {
-      const loanId = Number(updated.referenceId);
-      if (loanId > 0) {
-        if (status === 'processed') {
-          await this.payoutRepository.updateLoanDisbursement(
-            loanId,
-            updated.id,
-            'active'
-          );
-        } else if (status === 'failed' || status === 'reversed') {
-          await this.payoutRepository.updateLoanDisbursement(
-            loanId,
-            updated.id,
-            'disbursement_failed'
-          );
-        }
-      }
-    }
+    await this.applyOutcomeToLinkedRecords(updated, status);
 
     return {
       handled: true,
@@ -752,7 +996,8 @@ export class PayoutService implements IPayoutService {
     };
   }
 
-  async reconcileFromCsv(csvContent: string): Promise<CsvReconciliationResult> {
+  async reconcileFromCsv(csvContent: string, adminId: number): Promise<CsvReconciliationResult> {
+    await this.assertAdmin(adminId);
     const lines = csvContent.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length > 0);
 
     if (lines.length <= 1) {
@@ -811,17 +1056,7 @@ export class PayoutService implements IPayoutService {
           updated: true,
         });
 
-        // Also update loan if applicable
-        if (updated.payoutType === 'loan') {
-          const loanId = Number(updated.referenceId);
-          if (loanId > 0) {
-            if (rawStatus === 'processed') {
-              await this.payoutRepository.updateLoanDisbursement(loanId, updated.id, 'active');
-            } else if (rawStatus === 'failed' || rawStatus === 'reversed') {
-              await this.payoutRepository.updateLoanDisbursement(loanId, updated.id, 'disbursement_failed');
-            }
-          }
-        }
+        await this.applyOutcomeToLinkedRecords(updated, rawStatus);
       } else {
         notFoundCount++;
         details.push({
@@ -842,27 +1077,9 @@ export class PayoutService implements IPayoutService {
     };
   }
 
-  async getPayoutsForMonth(month: string): Promise<PayoutRecord[]> {
+  async getPayoutsForMonth(month: string, adminId: number): Promise<PayoutRecord[]> {
+    await this.assertAdmin(adminId);
     return this.payoutRepository.listPayoutsForMonth(month);
   }
 
-  async updateEmployeeBankDetails(
-    employeeId: number,
-    bankName: string,
-    accountNo: string,
-    ifscCode: string,
-  ): Promise<void> {
-    await this.payoutRepository.updateEmployeeBankDetails(
-      employeeId,
-      bankName.trim(),
-      accountNo.trim(),
-      ifscCode.toUpperCase().trim()
-    );
-    // Reset fund account id so a fresh one is created with the new bank info
-    await this.payoutRepository.updateEmployeeRazorpayIds(
-      employeeId,
-      null,
-      null
-    );
-  }
 }

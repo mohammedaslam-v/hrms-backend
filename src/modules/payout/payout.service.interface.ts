@@ -4,12 +4,12 @@ import {
   PushReimbursementPayoutDto,
   PushReimbursementResponseDto,
   PushSalaryPayoutDto,
+  PushSingleSalaryPayoutDto,
   PushSalaryResponseDto,
   PushSalaryResultItem,
   PushLoanResponseDto,
   CsvReconciliationResult,
   PayoutRecord,
-  PayoutMode,
 } from './payout.model';
 
 export interface IPayoutService {
@@ -21,10 +21,8 @@ export interface IPayoutService {
     adminId: number,
   ): Promise<PushSalaryResponseDto>;
   pushSingleSalaryPayout(
-    employeeId: number,
-    month: string,
+    dto: PushSingleSalaryPayoutDto,
     adminId: number,
-    mode?: PayoutMode,
   ): Promise<PushSalaryResultItem>;
   requestPayoutOtp(
     adminId: number,
@@ -41,13 +39,9 @@ export interface IPayoutService {
   processWebhook(
     event: string,
     payload: any,
+    signature?: string,
+    rawBody?: Buffer | string,
   ): Promise<{ handled: boolean; message: string }>;
-  reconcileFromCsv(csvContent: string): Promise<CsvReconciliationResult>;
-  getPayoutsForMonth(month: string): Promise<PayoutRecord[]>;
-  updateEmployeeBankDetails(
-    employeeId: number,
-    bankName: string,
-    accountNo: string,
-    ifscCode: string,
-  ): Promise<void>;
+  reconcileFromCsv(csvContent: string, adminId: number): Promise<CsvReconciliationResult>;
+  getPayoutsForMonth(month: string, adminId: number): Promise<PayoutRecord[]>;
 }
