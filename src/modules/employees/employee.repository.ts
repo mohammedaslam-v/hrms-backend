@@ -19,6 +19,7 @@ import { ApiError } from '../../utils/api-error';
 import type { SalaryComponents } from '../salary/salary.domain';
 import { sealFigures } from '../compensation/compensation.domain';
 import { IFieldCipher } from '../../shared/field-cipher';
+import { EMPLOYEE_CATEGORIES, parseEmployeeCategory } from '../../shared/employee-category';
 
 /**
  * Written to `admins.mobile` when nobody supplied a phone number.
@@ -241,6 +242,7 @@ export class EmployeeRepository implements IEmployeeRepository {
     return {
       departments,
       departmentOptions,
+      categories: EMPLOYEE_CATEGORIES,
       roles,
       departmentRoles,
       managers,
@@ -258,6 +260,7 @@ export class EmployeeRepository implements IEmployeeRepository {
     // Checked before the transaction opens: a bad payload should not take a
     // connection, lock rows, or leave anything half-written.
     const components = validComponents(dto.ctc, dto.components);
+    const resolvedCategory = dto.category !== undefined ? (parseEmployeeCategory(dto.category) ?? null) : null;
 
     const connection = await this.pool.getConnection();
     await connection.beginTransaction();
@@ -592,10 +595,10 @@ export class EmployeeRepository implements IEmployeeRepository {
       const [empResult] = await connection.execute<ResultSetHeader>(
         `INSERT INTO hrms_employees (
           admin_id, employee_code, full_name, work_email, phone, manager_id,
-          department, department_id, designation, employment_type, work_mode, work_state,
+          department, department_id, designation, employment_type, category, work_mode, work_state,
           shift_start, shift_end, weekly_off, date_of_joining, date_of_leaving,
           date_of_birth, pan, uan, opening_leave, hrms_role, role_id, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())`,
         [
           adminId,
           employeeCode,
@@ -607,6 +610,7 @@ export class EmployeeRepository implements IEmployeeRepository {
           resolvedDeptId,
           dto.title || 'Associate',
           dto.employmentType || 'Employee',
+          resolvedCategory,
           dto.workMode || 'WFO',
           dto.workState || 'Karnataka',
           dto.shiftStart || '10:00:00',

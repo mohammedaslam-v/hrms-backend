@@ -36,6 +36,8 @@ export interface RosterMember extends TeamMember {
   dateOfLeaving: string | null;
   /** Employee, Probation or Contractor — the directory's Type filter. */
   employmentType?: 'Employee' | 'Probation' | 'Contractor' | null;
+  /** Business / brand category (Bambinos, Zing, Archways). */
+  category?: string | null;
 }
 
 /** Whose roster to build, and whether people who have left are included. */

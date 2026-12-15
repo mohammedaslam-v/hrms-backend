@@ -10,6 +10,7 @@ import {
 } from './employee.model';
 import { IAuthService } from '../auth/auth.service.interface';
 import { ApiError } from '../../utils/api-error';
+import { parseEmployeeCategory } from '../../shared/employee-category';
 
 export class EmployeeService implements IEmployeeService {
   constructor(
@@ -47,6 +48,9 @@ export class EmployeeService implements IEmployeeService {
     }
     if (data.pan && !/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/i.test(data.pan.trim())) {
       throw ApiError.badRequest('PAN must be in standard 10-character alphanumeric format (e.g. ABCDE1234F).');
+    }
+    if (data.category !== undefined) {
+      data.category = parseEmployeeCategory(data.category);
     }
 
     return this.employeeRepository.createEmployeeTransaction(data, creatorId);

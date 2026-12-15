@@ -2,6 +2,7 @@ import { Pool, RowDataPacket } from 'mysql2/promise';
 import { IOrgRepository } from './org.repository.interface';
 import { RosterMember, RosterScope, TeamMember } from './org.model';
 import { WorkMode } from '../profile/profile.model';
+import { readEmployeeCategory } from '../../shared/employee-category';
 import { REPORTING_TREE_CTE, reportingTreeCte, reportingTreeParams } from './reporting-tree.sql';
 
 interface TreeRow extends RowDataPacket {
@@ -28,6 +29,7 @@ interface RosterRow extends TreeRow {
   date_of_joining: string;
   date_of_leaving: string | null;
   employment_type: 'Employee' | 'Probation' | 'Contractor' | null;
+  category: string | null;
 }
 
 /**
@@ -101,7 +103,7 @@ export class OrgRepository implements IOrgRepository {
               e.manager_id,
               m.full_name AS manager_name,
               e.work_mode, e.shift_start, e.shift_end, e.weekly_off,
-              e.date_of_joining, e.date_of_leaving, e.employment_type`;
+              e.date_of_joining, e.date_of_leaving, e.employment_type, e.category`;
 
     const [rows] = scope.rootId === null
       ? await this.pool.execute<RosterRow[]>(
@@ -149,6 +151,7 @@ export class OrgRepository implements IOrgRepository {
       dateOfJoining: row.date_of_joining,
       dateOfLeaving: row.date_of_leaving,
       employmentType: row.employment_type ?? null,
+      category: readEmployeeCategory(row.category),
     }));
   }
 

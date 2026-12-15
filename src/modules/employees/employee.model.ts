@@ -1,4 +1,5 @@
 import type { SalaryComponents } from '../salary/salary.domain';
+import type { EmployeeCategory } from '../../shared/employee-category';
 export type EmployeeStatus = 'active' | 'inactive';
 export type WorkMode = 'WFH' | 'WFO' | 'Hybrid';
 export type HrmsRole = 'employee' | 'admin';
@@ -60,6 +61,7 @@ export interface CreateEmployeeRequestDto {
   workState?: string;
   openingLeave?: number;
   employmentType?: string;
+  category?: EmployeeCategory | string | null;
   hrmsRole?: HrmsRole;
 
   ctc: number;
@@ -129,6 +131,7 @@ export interface DepartmentRoleMetaOption {
 export interface EmployeeMetaDto {
   departments: string[];
   departmentOptions: DepartmentMetaOption[];
+  categories: readonly EmployeeCategory[];
   roles: RoleMetaOption[];
   departmentRoles: DepartmentRoleMetaOption[];
   managers: ManagerOption[];

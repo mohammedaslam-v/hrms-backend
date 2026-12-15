@@ -1,6 +1,7 @@
 import { Pool, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { ApiError } from '../../utils/api-error';
 import { toDepartmentCode } from '../departments/departments.model';
+import { readEmployeeCategory } from '../../shared/employee-category';
 import { IProfileRepository } from './profile.repository.interface';
 import {
   AutoReassignActor,
@@ -34,6 +35,7 @@ interface ProfileRow extends RowDataPacket {
   portal_role_code: string | null;
   portal_role_name: string | null;
   employment_type: string | null;
+  category: string | null;
   work_mode: WorkMode;
   work_state: string;
   shift_start: string;
@@ -150,6 +152,7 @@ export class ProfileRepository implements IProfileRepository {
               r.code                    AS portal_role_code,
               r.name                    AS portal_role_name,
               COALESCE(e.employment_type, "Employee") AS employment_type,
+              e.category,
               e.work_mode,
               e.work_state,
               e.shift_start,
@@ -583,6 +586,10 @@ export class ProfileRepository implements IProfileRepository {
       empUpdates.push(`designation = ?`);
       empValues.push(dto.designation?.trim() || null);
     }
+    if (dto.category !== undefined) {
+      empUpdates.push(`category = ?`);
+      empValues.push(dto.category?.trim() || null);
+    }
     let resolvedDeptId: number | null | undefined = undefined;
     let resolvedDeptName: string | null | undefined = undefined;
 
@@ -999,6 +1006,7 @@ async updateEmploymentType(employeeId: number, employmentType: string): Promise<
       isContractor: ((row.employment_type as string) || "").toLowerCase().includes("contract") ||
         Boolean(row.designation && row.designation.toLowerCase().includes("contract")) ||
         Boolean(row.department && row.department.toLowerCase().includes("contract")),
+      category: readEmployeeCategory(row.category),
       workMode: row.work_mode,
       workState: row.work_state,
       shiftStart: row.shift_start.slice(0, 5),

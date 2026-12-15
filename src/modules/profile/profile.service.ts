@@ -11,6 +11,7 @@ import {
 import { env } from '../../config/env';
 import { canSeeCompensation, canSeePersonalDetails } from '../access/access.domain';
 import { maskAccount } from '../../shared/bank-mask';
+import { parseEmployeeCategory } from '../../shared/employee-category';
 import { vestedUnits } from '../compensation/compensation.domain';
 import { ICompensationService } from '../compensation/compensation.service.interface';
 import { FeedbackRecord } from '../feedback/feedback.model';
@@ -502,6 +503,7 @@ export class ProfileService implements IProfileService {
       delete dto.departmentId;
       delete dto.newDepartmentName;
       delete dto.roleId;
+      delete dto.category;
       delete dto.shiftStart;
       delete dto.shiftEnd;
       delete dto.weeklyOff;
@@ -540,6 +542,9 @@ export class ProfileService implements IProfileService {
       }
       if (dto.department !== undefined && dto.department !== null) {
         dto.department = dto.department.trim() || null;
+      }
+      if (dto.category !== undefined) {
+        dto.category = parseEmployeeCategory(dto.category) ?? null;
       }
       if (dto.dateOfJoining && dto.dateOfJoining.trim() && !/^\d{4}-\d{2}-\d{2}$/.test(dto.dateOfJoining.trim())) {
         throw ApiError.badRequest("Date of joining must be a valid date format (YYYY-MM-DD).");
@@ -741,6 +746,7 @@ async updateEmploymentType(
       portalRoleName: record.portalRoleName,
       employmentType: record.employmentType,
       isContractor: record.isContractor,
+      category: record.category,
       workMode: record.workMode,
       workState: record.workState,
       shiftStart: record.shiftStart,
