@@ -34,6 +34,10 @@ import { IPayrollRepository } from './modules/payroll/payroll.repository.interfa
 import { PayrollService } from './modules/payroll/payroll.service';
 import { IPayrollService } from './modules/payroll/payroll.service.interface';
 import { PayrollController } from './modules/payroll/payroll.controller';
+import { SalarySetupRepository } from './modules/salary-setup/salary-setup.repository';
+import { SalarySetupService } from './modules/salary-setup/salary-setup.service';
+import { ISalarySetupService } from './modules/salary-setup/salary-setup.service.interface';
+import { SalarySetupController } from './modules/salary-setup/salary-setup.controller';
 import { BankAccountRepository } from './modules/bank-account/bank-account.repository';
 import { BankAccountService } from './modules/bank-account/bank-account.service';
 import { IBankAccountService } from './modules/bank-account/bank-account.service.interface';
@@ -335,6 +339,16 @@ export const createContainer = () => {
   );
   const payrollController = new PayrollController(payrollService);
 
+  // Salary setup: every employee's pay on one screen, saved row by row or in
+  // bulk — through the compensation service, so the same encryption and audit.
+  const salarySetupService: ISalarySetupService = new SalarySetupService(
+    new SalarySetupRepository(pool),
+    compensationService,
+    authService,
+    clock,
+  );
+  const salarySetupController = new SalarySetupController(salarySetupService);
+
   // The header's who-is-online pill. Reads the table the new admin panel
   // writes; the reporting tree narrows it for managers.
   const presenceRepository: IPresenceRepository = new PresenceRepository(pool);
@@ -431,6 +445,7 @@ export const createContainer = () => {
     payoutController,
     payrollController,
     bankAccountController,
+    salarySetupController,
     reportsController,
     companyPolicyController,
     departmentsController,

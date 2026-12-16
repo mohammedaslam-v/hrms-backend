@@ -20,6 +20,13 @@ export interface ICompensationService {
    * employee. Absent when nothing had taken effect for them by then.
    */
   getOnDateForMany(employeeIds: number[], onDate: string): Promise<Map<number, CompensationRecord>>;
+
+  /**
+   * Every revision for each of these people, newest effective date first —
+   * future-dated ones included. Salary setup needs the latest saved figure
+   * even when it has not started yet; pay itself must use getOnDateForMany.
+   */
+  getHistoryForMany(employeeIds: number[]): Promise<Map<number, CompensationRecord[]>>;
   recordRevision(
     record: Omit<CompensationRecord, 'id' | 'createdAt'>,
     createdBy: number,

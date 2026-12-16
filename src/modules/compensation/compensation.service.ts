@@ -35,6 +35,10 @@ export class CompensationService implements ICompensationService {
     return current;
   }
 
+  getHistoryForMany(employeeIds: number[]): Promise<Map<number, CompensationRecord[]>> {
+    return this.compensationRepository.findHistoryForMany(employeeIds);
+  }
+
   async getCurrent(employeeId: number): Promise<CompensationRecord | null> {
     const history = await this.compensationRepository.findHistory(employeeId);
     // The database's day. A revision dated tomorrow must not surface today, and

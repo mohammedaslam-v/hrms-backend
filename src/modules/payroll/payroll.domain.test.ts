@@ -134,7 +134,7 @@ test('LOP override: replaces attendance; the latest one wins; clamped to the mon
   assert.equal(slip.lopOverridden, true);
 });
 
-test('contractor: retainer pro-rated, 10% TDS, no PF or PT', () => {
+test('contractor: retainer pro-rated, flat 1% TDS on everything, no PF, PT or gratuity', () => {
   const slip = computeSlip(
     employee({ isContractor: true, ctc: 360000, attendanceLopDays: 3, arrears: 1000, professionalTax: 200 }),
     [incentive(5000)],
@@ -142,10 +142,10 @@ test('contractor: retainer pro-rated, 10% TDS, no PF or PT', () => {
   const f = slip.figures;
   assert.equal(f.basic, Math.round(30000 * (27 / 30)));
   assert.equal(f.hra + f.special + f.employeePf + f.professionalTax + f.employerPf, 0);
-  assert.equal(f.tds, Math.round((f.basic + 1000) * 0.1));
-  assert.equal(f.oneOffTds, 500);
+  assert.equal(f.tds, Math.round((f.basic + 1000) * 0.01));
+  assert.equal(f.oneOffTds, 50);
   assert.equal(f.gross, f.basic + 1000 + 5000);
-  assert.equal(f.netPay, f.gross - f.tds - 500);
+  assert.equal(f.netPay, f.gross - f.tds - 50);
 });
 
 test('deductions above earnings: net 0 and a shortfall that blocks payment', () => {

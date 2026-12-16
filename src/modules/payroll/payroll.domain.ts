@@ -250,8 +250,8 @@ export function effectiveLopDays(
   };
 }
 
-/** Contractors have a flat 10% TDS on everything paid. */
-export const CONTRACTOR_TDS_RATE = 0.1;
+/** Contractors have a flat TDS (1%, u/s 194C) on everything paid. */
+export const CONTRACTOR_TDS_RATE = COMPANY_CONFIG.contractorTdsRate;
 
 /**
  * Extra tax a one-off payment causes for the year: tax on (the year's income
@@ -270,7 +270,7 @@ export function oneOffTdsFor(annualTaxableGross: number, oneOff: number): number
  * Employees: Basic, HRA and Special are pro-rated by payable days; PF is on
  * the Basic earned (or HR's own PF, pro-rated); PF is never charged on
  * incentive, bonus or other earnings. Contractors: the retainer is pro-rated,
- * 10% TDS on the whole gross, no PF or PT.
+ * a flat 1% TDS on the whole gross, no PF, PT or gratuity.
  */
 export function computeSlip(inputs: SlipInputs, adjustments: readonly PayrollAdjustment[]): ComputedSlip {
   const monthDays = daysInMonth(inputs.month);
@@ -310,8 +310,8 @@ export function computeSlip(inputs: SlipInputs, adjustments: readonly PayrollAdj
     special = 0;
     employeePf = 0;
     professionalTax = 0;
-    // Same as today: 10% of the month's gross including arrears; the one-off
-    // part is shown on its own line.
+    // The flat rate on the month's gross including arrears; the one-off part
+    // (incentive, bonus, other earnings) at the same rate, on its own line.
     tds = Math.round((basic + inputs.arrears) * CONTRACTOR_TDS_RATE);
     oneOffTds = Math.round(oneOff * CONTRACTOR_TDS_RATE);
     employer = { employerPf: 0, eps: 0, employerEpf: 0, pfWage: 0 };

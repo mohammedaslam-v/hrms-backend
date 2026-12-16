@@ -3,7 +3,13 @@ import { IAuthService } from "../auth/auth.service.interface";
 import { ICompensationService } from "../compensation/compensation.service.interface";
 import { ApiError } from "../../utils/api-error";
 import { payStructure } from "../salary/salary.domain";
-import { computeTaxComputation, computeTdsSchedule, TAX_CONFIG } from "./tax.domain";
+import {
+  CONTRACTOR_TDS_NOTE,
+  computeContractorTdsComputation,
+  computeTaxComputation,
+  computeTdsSchedule,
+  TAX_CONFIG,
+} from "./tax.domain";
 import { MyTaxResponse, TaxRegisterResponse, TaxRegisterRow } from "./tax.model";
 import { ITaxRepository } from "./tax.repository.interface";
 import { ITaxService } from "./tax.service.interface";
@@ -33,28 +39,12 @@ export class TaxService implements ITaxService {
     const variablePay = comp ? comp.variablePay : 0;
     const bonus = comp ? comp.bonus : 0;
 
-    let basicAnnual = 0;
-    let hraAnnual = 0;
-    let specialAnnual = 0;
-
-    if (employee.isContractor) {
-      basicAnnual = ctc;
-      hraAnnual = 0;
-      specialAnnual = 0;
-    } else {
-      const s = payStructure(ctc, comp?.components);
-      basicAnnual = s.basicA;
-      hraAnnual = s.hraA;
-      specialAnnual = s.specialA;
-    }
-
-    const { computation, slabRows } = computeTaxComputation(
-      basicAnnual,
-      hraAnnual,
-      specialAnnual,
-      variablePay,
-      bonus,
-    );
+    // A contractor pays a flat TDS on the whole fee; an employee's CTC splits
+    // into salary heads and goes through the new-regime slabs.
+    const structure = employee.isContractor ? null : payStructure(ctc, comp?.components);
+    const { computation, slabRows } = structure
+      ? computeTaxComputation(structure.basicA, structure.hraA, structure.specialA, variablePay, bonus)
+      : computeContractorTdsComputation(ctc, variablePay, bonus);
 
     const actualDeducted = await this.taxRepository.findYtdTdsDeducted(
       subjectId,
@@ -68,6 +58,7 @@ export class TaxService implements ITaxService {
       computation.monthlyTds,
       todayIso,
       actualDeducted,
+      employee.isContractor ? CONTRACTOR_TDS_NOTE : undefined,
     );
 
     return {
@@ -118,18 +109,14 @@ export class TaxService implements ITaxService {
       const variablePay = comp ? comp.variablePay : 0;
       const bonus = comp ? comp.bonus : 0;
 
-      // A contractor's whole fee is taxable; an employee's CTC splits first.
-      const s = employee.isContractor
-        ? { basicA: ctc, hraA: 0, specialA: 0 }
-        : payStructure(ctc, comp?.components);
-
-      const { computation } = computeTaxComputation(
-        s.basicA,
-        s.hraA,
-        s.specialA,
-        variablePay,
-        bonus,
-      );
+      // Same rule as the person's own tax page: a contractor is a flat TDS on
+      // the whole fee, an employee goes through the slabs.
+      const { computation } = employee.isContractor
+        ? computeContractorTdsComputation(ctc, variablePay, bonus)
+        : (() => {
+            const s = payStructure(ctc, comp?.components);
+            return computeTaxComputation(s.basicA, s.hraA, s.specialA, variablePay, bonus);
+          })();
 
       return {
         employeeId: employee.id,
@@ -137,6 +124,7 @@ export class TaxService implements ITaxService {
         name: employee.name,
         department: employee.department,
         pan: employee.pan,
+        isContractor: employee.isContractor,
         grossSalary: computation.grossSalary,
         stdDeduction: computation.stdDeduction,
         taxableIncome: computation.taxableIncome,

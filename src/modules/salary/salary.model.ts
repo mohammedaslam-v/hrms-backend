@@ -74,6 +74,9 @@ export interface SalarySlip {
 }
 
 export interface AnnualStructureView {
+  /** A contractor: whole fee paid, no PF/HRA/gratuity, flat TDS (contractorTdsRate). */
+  isContractor: boolean;
+  contractorTdsRate?: number;
   ctc: number;
   basicAnnual: number;
   basicMonthly: number;

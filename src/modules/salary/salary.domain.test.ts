@@ -12,13 +12,13 @@ import {
 } from './salary.domain';
 
 /*
- * The salary rules HR specified: Basic 40% of Gross, HRA 50% of Basic, Special
- * the balance, PF 12% of Basic on a wage capped at ₹25,000, Gratuity 4.81% of
- * Basic, and CTC = Gross + Employer PF + Gratuity. PF wage capped at ₹25,000.
+ * The salary rules HR pays by: Basic 40% of CTC, HRA 40% of Basic, Employer PF
+ * 12% of Basic (wage capped at ₹25,000) inside the CTC, Other allowance the
+ * balance, no gratuity in the CTC.
  */
 
 test('the parts add back to the CTC exactly, monthly and annually', () => {
-  for (const ctc of [180000, 300000, 600000, 999999, 1500000, 4200000]) {
+  for (const ctc of [180000, 300000, 600000, 745200, 999999, 1500000, 4200000]) {
     const s = structure(ctc);
     assert.equal(s.grossA + s.erPfA + s.gratA, ctc, `annual ${ctc}`);
     assert.equal(s.grossM + s.erPfM + s.gratM, Math.round(ctc / 12), `monthly ${ctc}`);
@@ -26,35 +26,37 @@ test('the parts add back to the CTC exactly, monthly and annually', () => {
   }
 });
 
-test('₹3,00,000: Basic is 40% of Gross and HRA half of Basic', () => {
+test("matches HR's own Nov 2026 payslip to the rupee (CTC ₹7,45,200)", () => {
+  const s = structure(745200);
+  assert.equal(s.basicM, 24840);
+  assert.equal(s.hraM, 9936);
+  assert.equal(s.erPfM, 2981);
+  assert.equal(s.specialM, 24343);
+  assert.equal(s.eePfM, 2981);
+  assert.equal(s.grossM, 59119);
+  assert.equal(s.grossM + s.erPfM, 62100);
+  // Net on HR's slip: 62,100 − 2,981 (employee PF) − 200 (PT) − 2,981 (employer PF) = 55,938.
+  assert.equal(s.grossM - s.eePfM - 200, 55938);
+});
+
+test('₹3,00,000: Basic 40% of CTC, HRA 40% of Basic, no gratuity', () => {
   const s = structure(300000);
-  assert.equal(s.grossM, 23425);
-  assert.equal(s.basicM, 9370);
-  assert.equal(s.hraM, 4685);
-  assert.equal(s.specialM, 9370);
-  assert.equal(s.erPfM, 1124);
-  assert.equal(s.eePfM, 1124);
-  assert.equal(s.gratM, 451);
+  assert.equal(s.basicM, 10000);
+  assert.equal(s.hraM, 4000);
+  assert.equal(s.erPfM, 1200);
+  assert.equal(s.specialM, 9800);
+  assert.equal(s.grossM, 23800);
+  assert.equal(s.gratM, 0);
 });
 
-test('₹6,00,000: Basic of ₹18,740 is under the ₹25,000 cap, so PF is 12% of Basic', () => {
-  const s = structure(600000);
-  assert.equal(s.grossM, 46850);
-  assert.equal(s.basicM, 18740);
-  assert.equal(s.hraM, 9370);
-  assert.equal(s.pfWage, 18740);
-  assert.equal(s.erPfM, 2249);
-  assert.equal(s.eePfM, 2249);
-  assert.equal(s.grossM + s.erPfM + s.gratM, 50000);
-});
-
-test('₹15,00,000: Basic is over the cap, so PF stops at 12% of ₹25,000', () => {
-  // Capped line: Gross = (1,25,000 − 3,000) / (1 + 0.40 × 0.0481) = 1,19,697.
+test('₹15,00,000: Basic over the ₹25,000 cap, so PF stops at ₹3,000', () => {
   const s = structure(1500000);
-  assert.equal(s.grossM, 119697);
+  assert.equal(s.basicM, 50000);
+  assert.equal(s.hraM, 20000);
   assert.equal(s.pfWage, 25000);
   assert.equal(s.erPfM, 3000);
-  assert.equal(s.grossM + s.erPfM + s.gratM, 125000);
+  assert.equal(s.specialM, 125000 - 50000 - 20000 - 3000);
+  assert.equal(s.grossM + s.erPfM, 125000);
 });
 
 test('PF never exceeds 12% of the ₹25,000 wage ceiling', () => {
@@ -71,19 +73,14 @@ test('the pension (EPS) slice stays on the statutory ₹15,000', () => {
   assert.equal(s.erEpfM, 3000 - 1250);
 });
 
-test('gratuity is 4.81% of Basic', () => {
-  const s = structure(1500000);
-  assert.equal(s.gratM, Math.round(s.basicM * SALARY_RULES.gratuityPctOfBasic));
+test('gratuity is not part of the CTC', () => {
+  assert.equal(SALARY_RULES.gratuityPctOfBasic, 0);
+  assert.equal(structure(1500000).gratM, 0);
 });
 
-test('grossFromCtc uses the capped line only once Basic passes the ceiling', () => {
-  // Just under the cap: uncapped line.
-  const g1 = grossFromCtc(39000, 15000);
-  assert.ok(g1 * SALARY_RULES.basicPctOfGross <= 15000);
-  // Well over: PF fixed at ₹1,800.
-  const g2 = grossFromCtc(125000, 15000);
-  assert.ok(g2 * SALARY_RULES.basicPctOfGross > 15000);
-  assert.ok(Math.abs(g2 + 1800 + g2 * 0.4 * 0.0481 - 125000) < 0.01);
+test('grossFromCtc is the CTC less employer PF', () => {
+  assert.equal(grossFromCtc(62100, 25000), 62100 - 2981);
+  assert.equal(grossFromCtc(125000, 25000), 125000 - 3000);
 });
 
 test('a zero or missing CTC gives an all-zero structure', () => {
@@ -111,7 +108,7 @@ test('saved components are used as-is, and annual is twelve months', () => {
 
 test('payStructure falls back to the formula when nothing is saved', () => {
   assert.deepEqual(payStructure(900000, null), payStructure(900000, undefined));
-  assert.equal(payStructure(900000, null).hraM, Math.round(payStructure(900000, null).basicM * 0.5));
+  assert.equal(payStructure(900000, null).hraM, Math.round(payStructure(900000, null).basicM * 0.4));
 });
 
 test('payStructure prefers saved components over the formula', () => {

@@ -5,7 +5,7 @@ import { IAttendanceService } from "../attendance/attendance.service.interface";
 import { ICompensationService } from "../compensation/compensation.service.interface";
 import { ILeaveService } from "../leave/leave.service.interface";
 import { canSeeCompensation } from "../access/access.domain";
-import { type SlipInputs, computeSlip } from "../payroll/payroll.domain";
+import { CONTRACTOR_TDS_RATE, type SlipInputs, computeSlip } from "../payroll/payroll.domain";
 import type { IPayrollAdjustmentReader } from "../payroll/payroll.repository.interface";
 import {
   COMPANY_CONFIG,
@@ -345,7 +345,7 @@ export class SalaryService implements ISalaryService {
         ytd: emp.isContractor
           ? {
               annualCtc: ctc,
-              annualTax: Math.round(ctc * 0.10),
+              annualTax: Math.round(ctc * CONTRACTOR_TDS_RATE),
               tdsDeductedTillDate: f.tds * Math.max(1, m - 3),
             }
           : {
@@ -358,26 +358,53 @@ export class SalaryService implements ISalaryService {
       };
     }
 
-    const annualStructure: AnnualStructureView = {
-      ctc,
-      basicAnnual: s.basicA,
-      basicMonthly: s.basicM,
-      hraAnnual: s.hraA,
-      hraMonthly: s.hraM,
-      specialAnnual: s.specialA,
-      specialMonthly: s.specialM,
-      eePfAnnual: s.eePfA,
-      eePfMonthly: s.eePfM,
-      erPfAnnual: s.erPfA,
-      erPfMonthly: s.erPfM,
-      gratuityAnnual: s.gratA,
-      gratuityMonthly: s.gratM,
-      grossAnnual: s.grossA,
-      grossMonthly: s.grossM,
-      variablePay,
-      bonus,
-      annualTax: tax.total,
-    };
+    // A contractor has no salary heads, PF or gratuity: the whole fee is paid,
+    // with a flat TDS on it. Showing the employee split here would contradict
+    // the slip beside it.
+    const annualStructure: AnnualStructureView = emp.isContractor
+      ? {
+          isContractor: true,
+          ctc,
+          basicAnnual: ctc,
+          basicMonthly: Math.round(ctc / 12),
+          hraAnnual: 0,
+          hraMonthly: 0,
+          specialAnnual: 0,
+          specialMonthly: 0,
+          eePfAnnual: 0,
+          eePfMonthly: 0,
+          erPfAnnual: 0,
+          erPfMonthly: 0,
+          gratuityAnnual: 0,
+          gratuityMonthly: 0,
+          grossAnnual: ctc,
+          grossMonthly: Math.round(ctc / 12),
+          variablePay,
+          bonus,
+          annualTax: Math.round((ctc + variablePay + bonus) * CONTRACTOR_TDS_RATE),
+          contractorTdsRate: CONTRACTOR_TDS_RATE,
+        }
+      : {
+          isContractor: false,
+          ctc,
+          basicAnnual: s.basicA,
+          basicMonthly: s.basicM,
+          hraAnnual: s.hraA,
+          hraMonthly: s.hraM,
+          specialAnnual: s.specialA,
+          specialMonthly: s.specialM,
+          eePfAnnual: s.eePfA,
+          eePfMonthly: s.eePfM,
+          erPfAnnual: s.erPfA,
+          erPfMonthly: s.erPfM,
+          gratuityAnnual: s.gratA,
+          gratuityMonthly: s.gratM,
+          grossAnnual: s.grossA,
+          grossMonthly: s.grossM,
+          variablePay,
+          bonus,
+          annualTax: tax.total,
+        };
 
     const savedByMonth = new Map(savedSlips.map((row) => [row.month, row]));
     const dojMonth = emp.dateOfJoining ? emp.dateOfJoining.slice(0, 7) : "1970-01";

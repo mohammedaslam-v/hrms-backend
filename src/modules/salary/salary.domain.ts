@@ -60,6 +60,11 @@ export const COMPANY_CONFIG = {
   epsCeiling: 15000,
   epsRate: 0.0833,
   stdDeduction: 75000,
+  // Contractors: a flat TDS on everything paid (retainer, arrears, incentive,
+  // bonus) — no PF, PT, gratuity, slabs or standard deduction. HR set 1%
+  // (u/s 194C) on 16 Dec 2026; it was 10% before. Payslip, payroll, My tax
+  // and the Company TDS register all read this one figure.
+  contractorTdsRate: 0.01,
   rebateCap: 1200000,
   rebateMax: 60000,
   cess: 0.04,
@@ -104,45 +109,46 @@ export function fyMonths(uptoMonthKey?: string): string[] {
 }
 
 /**
- * The salary rules, as HR specified them:
+ * The salary rules, as HR pays them (matched to HR's own Nov 2026 payslips,
+ * 16 Dec 2026):
  *
- *   Basic              40% of Gross
- *   HRA                50% of Basic
- *   Special allowance  the balance of Gross
- *   Employer PF        12% of Basic, on a PF wage capped at ₹25,000/month
- *   Gratuity           4.81% of Basic
+ *   Basic              40% of CTC
+ *   HRA                40% of Basic
+ *   Employer PF        12% of Basic, on a PF wage capped at ₹25,000/month —
+ *                      part of the CTC
+ *   Other allowance    the balance: CTC − Basic − HRA − Employer PF
+ *   Gratuity           not part of the CTC
  *   Employee PF        12% of Basic, same cap
- *   Net                Gross − Employee PF − Professional Tax
- *   CTC                Gross + Employer PF + Gratuity
+ *   Net                Basic + HRA + Other − Employee PF − Professional Tax − TDS
  *
- * Only CTC is entered, so Gross is solved for. Basic is a fixed share of
- * Gross and both PF and gratuity are shares of Basic, so CTC is a straight
- * line in Gross — until Basic crosses the PF wage cap, after which PF stops
- * growing and the line changes slope. `grossFromCtc` picks the right piece.
+ * Example: CTC ₹7,45,200 → ₹62,100 a month → Basic 24,840 · HRA 9,936 ·
+ * Employer PF 2,981 · Other 24,343 · Gross 59,119 · Net 55,938 (after PF and
+ * ₹200 PT).
+ *
+ * Until 16 Dec 2026 Bconnect used Basic = 40% of Gross, HRA = 50% of Basic and
+ * a 4.81% gratuity inside the CTC; that never matched what HR paid.
  */
 export const SALARY_RULES = {
-  basicPctOfGross: 0.40,
-  hraPctOfBasic: 0.50,
+  basicPctOfCtc: 0.40,
+  hraPctOfBasic: 0.40,
   pfRate: 0.12,
-  gratuityPctOfBasic: 0.0481,
+  /** Gratuity is not carved out of the CTC. */
+  gratuityPctOfBasic: 0,
 } as const;
 
-/** Gross for a given CTC over the same period (a month, or a year). */
+/** Gross (Basic + HRA + Other) for a given CTC over the same period: CTC less employer PF. */
 export function grossFromCtc(ctc: number, pfWageCeiling: number): number {
-  const { basicPctOfGross: b, pfRate: pf, gratuityPctOfBasic: gr } = SALARY_RULES;
-  const uncapped = ctc / (1 + b * pf + b * gr);
-  if (b * uncapped <= pfWageCeiling) return uncapped;
-  return (ctc - pf * pfWageCeiling) / (1 + b * gr);
+  const basic = Math.round(ctc * SALARY_RULES.basicPctOfCtc);
+  return Math.round(ctc) - Math.round(Math.min(basic, pfWageCeiling) * SALARY_RULES.pfRate);
 }
 
 /**
- * One period's split. Every component is rounded, and Gross is then taken as
- * whatever CTC is left after employer PF and gratuity — so the parts always
- * add back to the CTC to the rupee, with Special absorbing the rounding.
+ * One period's split. Every component is rounded, and Other allowance takes
+ * whatever is left, so the parts always add back to the CTC to the rupee.
  */
 function split(ctc: number, pfWageCeiling: number) {
   const r = SALARY_RULES;
-  const basic = Math.round(grossFromCtc(ctc, pfWageCeiling) * r.basicPctOfGross);
+  const basic = Math.round(ctc * r.basicPctOfCtc);
   const hra = Math.round(basic * r.hraPctOfBasic);
   const pfWage = Math.min(basic, pfWageCeiling);
   const pf = Math.round(pfWage * r.pfRate);

@@ -1,3 +1,4 @@
+import { COMPANY_CONFIG } from "../salary/salary.domain";
 import { SlabBreakupRow, SurchargeInfo, TaxComputationView, TdsScheduleView } from "./tax.model";
 
 export const TAX_CONFIG = {
@@ -165,11 +166,61 @@ export function computeTaxComputation(
   return { computation, slabRows: bk.rows };
 }
 
+/**
+ * A contractor's year: a flat TDS on every rupee paid — no slabs, standard
+ * deduction, rebate, surcharge or cess. Same shape as the employee computation
+ * so the register and the tax page can show both, with no slab rows.
+ *
+ * The monthly figure is the rate on the monthly retainer, rounded exactly as
+ * the payslip rounds it, so the two screens agree to the rupee.
+ */
+export function computeContractorTdsComputation(
+  annualFee: number,
+  variablePay: number = 0,
+  bonus: number = 0,
+): { computation: TaxComputationView; slabRows: SlabBreakupRow[] } {
+  const rate = COMPANY_CONFIG.contractorTdsRate;
+  const grossSalary = annualFee + variablePay + bonus;
+  const totalTax = Math.round(grossSalary * rate);
+  const monthlyTds = Math.round(Math.round(annualFee / 12) * rate);
+
+  return {
+    computation: {
+      basicAnnual: annualFee,
+      hraAnnual: 0,
+      specialAnnual: 0,
+      variablePay,
+      bonus,
+      grossSalary,
+      stdDeduction: 0,
+      npsDeduction: 0,
+      taxableIncome: grossSalary,
+      slabTax: 0,
+      rebate87A: 0,
+      marginalRelief87A: 0,
+      surchargeRate: 0,
+      surchargeAmount: 0,
+      surchargeRelief: 0,
+      cessRate: 0,
+      cessAmount: 0,
+      totalTax,
+      monthlyTds,
+      effectiveTaxRate: rate * 100,
+      contractorTdsRate: rate,
+    },
+    slabRows: [],
+  };
+}
+
+export const CONTRACTOR_TDS_NOTE =
+  "A flat 1% TDS (u/s 194C) is deducted from every payout — retainer, arrears, incentive and bonus. No PF, professional tax or gratuity.";
+
 export function computeTdsSchedule(
   totalTax: number,
   monthlyTds: number,
   currentMonthKey: string,
   actualDeducted?: number,
+  noteOverride?: string,
 ): TdsScheduleView {
   
   const elapsedMonths = fyMonths(currentMonthKey);
@@ -186,10 +237,10 @@ export function computeTdsSchedule(
   const percentageDeducted =
     totalTax > 0 ? Math.min(100, Math.round((deductedTillDate / totalTax) * 100)) : 0;
 
-  const explanationNote =
-    totalTax === 0
+  const explanationNote = noteOverride ??
+    (totalTax === 0
       ? "Your taxable income stays within ₹12,00,000, so the section 87A rebate wipes out the tax and nothing is deducted."
-      : "TDS is spread evenly across the twelve months and revised if your pay or declarations change.";
+      : "TDS is spread evenly across the twelve months and revised if your pay or declarations change.");
 
   return {
     monthsElapsed: monthsElapsedCount,
