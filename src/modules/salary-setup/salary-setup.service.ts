@@ -124,7 +124,9 @@ export class SalarySetupService implements ISalarySetupService {
             esopUnits: basis?.esopUnits ?? 0,
             esopVestedPct: basis?.esopVestedPct ?? 0,
             revisionNote: input.revisionNote,
-            components: input.components,
+            // A contractor is paid CTC ÷ 12 with no Basic/HRA/PF split, so no
+            // split is stored even if one is sent — it would show PF that is never cut.
+            components: employees.get(input.employeeId)!.isContractor ? null : input.components,
             isPlaceholder: false,
           },
           viewerId,

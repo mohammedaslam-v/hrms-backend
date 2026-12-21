@@ -11,6 +11,7 @@ import { SalarySetupService } from './salary-setup.service';
 const ADMIN = 1;
 const STAFF = 2;
 const OTHER = 3;
+const CONTRACTOR = 4;
 const TODAY = '2026-12-16';
 
 const employee = (id: number): SalarySetupEmployee => ({
@@ -22,6 +23,7 @@ const employee = (id: number): SalarySetupEmployee => ({
   category: null,
   workState: 'Karnataka',
   dateOfJoining: '2025-01-01',
+  isContractor: id === CONTRACTOR,
 });
 
 const revision = (over: Partial<CompensationRecord>): CompensationRecord => ({
@@ -42,7 +44,7 @@ const revision = (over: Partial<CompensationRecord>): CompensationRecord => ({
 function harness(history: CompensationRecord[] = []) {
   const written: Array<Omit<CompensationRecord, 'id' | 'createdAt'>> = [];
   const repo: ISalarySetupRepository = {
-    findCurrentEmployees: async () => [employee(ADMIN), employee(STAFF), employee(OTHER)],
+    findCurrentEmployees: async () => [employee(ADMIN), employee(STAFF), employee(OTHER), employee(CONTRACTOR)],
   };
   const comp = {
     getHistoryForMany: async (ids: number[]) =>
@@ -111,4 +113,19 @@ test('ESOPs are carried over from the revision in force on the new date', async 
 test('an empty save is refused', async () => {
   const { service } = harness();
   await assert.rejects(service.save(ADMIN, []), /Nothing to save/);
+});
+
+test('a contractor never gets a Basic/HRA/PF split stored, even if one is sent', async () => {
+  const { service, written } = harness();
+  const split = {
+    basicM: 20000, hraM: 8000, specialM: 19600, employerPfM: 2400,
+    gratuityM: 0, employeePfM: 2400, professionalTaxM: 200,
+  };
+  const results = await service.save(ADMIN, [
+    { employeeId: CONTRACTOR, effectiveFrom: '2027-01-01', ctc: 600000, components: split },
+    { employeeId: STAFF, effectiveFrom: '2027-01-01', ctc: 600000, components: split },
+  ]);
+  assert.deepEqual(results.map((r) => r.ok), [true, true]);
+  assert.equal(written[0].components, null);
+  assert.deepEqual(written[1].components, split);
 });

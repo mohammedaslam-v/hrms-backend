@@ -19,6 +19,12 @@ export interface SalarySetupEmployee {
   category: string | null;
   workState: string;
   dateOfJoining: string | null;
+  /**
+   * Paid a flat retainer (CTC ÷ 12) with 1% TDS — no Basic/HRA split, PF, PT or
+   * gratuity. Same rule as payroll: "contract" in employment type, designation
+   * or department.
+   */
+  isContractor: boolean;
 }
 
 /**
