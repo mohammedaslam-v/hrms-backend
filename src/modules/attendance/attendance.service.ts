@@ -293,7 +293,9 @@ export class AttendanceService implements IAttendanceService {
     }
 
     const [schedule, policy, before] = await Promise.all([
-      this.requireSchedule(subjectId, now.date),
+      // Checked against the day being edited, not today: a leaver's days up to
+      // the last working day can still be corrected; days after it cannot.
+      this.requireSchedule(subjectId, date),
       this.policyService.getForDate(now.date),
       this.attendanceRepository.findByDate(subjectId, date),
     ]);
@@ -904,7 +906,10 @@ export class AttendanceService implements IAttendanceService {
     }
 
     const now = await this.attendanceRepository.now();
-    const schedule = await this.requireSchedule(employeeId, now.date);
+    // A read, so someone who has left still has a history: HR opens their
+    // calendar for the final settlement. Days after the leaving date resolve
+    // as 'Not joined' in the domain, so nothing past it is invented.
+    const schedule = await this.requireSchedule(employeeId, null);
 
     const observed = isActivityMeasured(schedule.portalRole);
 
@@ -1075,12 +1080,13 @@ export class AttendanceService implements IAttendanceService {
     );
   }
 
-  private async requireSchedule(employeeId: number, onDate: string): Promise<WorkSchedule> {
+  /** `onDate` null skips the leaving check — for reads of a leaver's history. */
+  private async requireSchedule(employeeId: number, onDate: string | null): Promise<WorkSchedule> {
     const schedule = await this.attendanceRepository.findSchedule(employeeId);
     if (!schedule) {
       throw ApiError.notFound('That employee record does not exist.');
     }
-    if (schedule.dateOfLeaving && schedule.dateOfLeaving < onDate) {
+    if (onDate && schedule.dateOfLeaving && schedule.dateOfLeaving < onDate) {
       throw ApiError.badRequest('This employee has left the company.');
     }
     return schedule;
