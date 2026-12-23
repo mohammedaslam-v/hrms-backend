@@ -30,6 +30,11 @@ export class ReportsController {
       const department = req.query.department as string | undefined;
       const departmentId = req.query.departmentId ? Number(req.query.departmentId) : undefined;
       const employeeId = req.query.employeeId as string | undefined;
+      // The LOP report's Half-day / Full-day dropdown. It was never read here,
+      // so the dropdown changed nothing.
+      const lopCategoryRaw = req.query.lopCategory as string | undefined;
+      const lopCategory =
+        lopCategoryRaw === 'half_day' || lopCategoryRaw === 'full_day' ? lopCategoryRaw : undefined;
 
       const actorId = (req as AuthenticatedRequest).employeeId || (req as any).user?.id || 1;
 
@@ -45,6 +50,7 @@ export class ReportsController {
         department,
         departmentId: Number.isInteger(departmentId) && (departmentId as number) > 0 ? departmentId : undefined,
         employeeId,
+        lopCategory,
       };
       const report = await this.reportsService.generateReport(filter, actorId);
 
@@ -70,6 +76,11 @@ export class ReportsController {
       const employeeId = req.query.employeeId as string | undefined;
       // The screen's search box, so the download matches the table.
       const search = req.query.search as string | undefined;
+      const status = (req.query.status as string | undefined) || undefined;
+      const workMode = (req.query.workMode as string | undefined) || undefined;
+      const lopCategoryRaw = req.query.lopCategory as string | undefined;
+      const lopCategory =
+        lopCategoryRaw === 'half_day' || lopCategoryRaw === 'full_day' ? lopCategoryRaw : undefined;
 
       const actorId = (req as AuthenticatedRequest).employeeId || (req as any).user?.id || 1;
 
@@ -86,6 +97,9 @@ export class ReportsController {
         departmentId: Number.isInteger(departmentId) && (departmentId as number) > 0 ? departmentId : undefined,
         employeeId,
         search,
+        status,
+        workMode,
+        lopCategory,
       };
       const { filename, csv } = await this.reportsService.exportReportCsv(filter, actorId);
 

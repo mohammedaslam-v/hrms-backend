@@ -76,6 +76,10 @@ export interface ReportFilterDto {
    */
   search?: string;
   lopCategory?: 'all' | 'half_day' | 'full_day';
+  /** The screen's Status dropdown (exact match on the row's status cell); download only. */
+  status?: string;
+  /** The screen's Work mode dropdown (exact match on the row's workMode cell); download only. */
+  workMode?: string;
 }
 
 export interface ReportCatalogItem {

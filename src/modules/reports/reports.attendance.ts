@@ -275,6 +275,21 @@ export function lopOf(day: AttendanceDay): 'half' | 'full' | null {
   return null;
 }
 
+/**
+ * The Status cell of the day-by-day report. Unpaid leave is named as LOP, so
+ * HR can tell a paid day off from a deduction without opening the calendar:
+ * 'Leave' and 'Half day' are paid; 'LOP full day' and 'LOP half day' are not.
+ * 'No login' stays as it is — it is a full-day LOP too (see lopOf), but HR
+ * reads "nobody logged in" differently from "leave was taken unpaid".
+ */
+export function attendanceStatusLabel(day: AttendanceDay): string {
+  if (day.leaveType === 'Unpaid') {
+    if (day.status === 'Leave') return 'LOP full day';
+    if (day.status === 'Half day') return 'LOP half day';
+  }
+  return day.status;
+}
+
 /** The text a deduction is explained with, when the row itself does not say. */
 export const isMissedCheckout = (day: AttendanceDay): boolean =>
   Boolean(day.editNote?.includes('Missed check-out')) ||

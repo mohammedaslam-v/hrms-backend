@@ -32,6 +32,7 @@ import {
   loadAttendanceDays,
   isMissedCheckout,
   lopOf,
+  attendanceStatusLabel,
   paidLeaveOf,
   settleLeaveShortfall,
   shiftLabel,
@@ -973,7 +974,9 @@ export class ReportsService implements IReportsService {
       { key: 'status', label: 'Status', width: '120px' },
     ];
 
-    const facts = await this.attendanceFor(employees, range.from, range.to);
+    // Settled, so paid leave the balance could not cover reads as LOP here
+    // exactly as it does on the calendar and in the LOP report.
+    const facts = await this.settledAttendanceFor(employees, range.from, range.to);
     const dates = datesBetween(range.from, range.to, 62);
 
     const rows: Record<string, any>[] = [];
@@ -998,7 +1001,7 @@ export class ReportsService implements IReportsService {
           logout: timeLabel(day.logoutAt),
           activeHours: Number(day.activeHours.toFixed(2)),
           lateBy: day.lateByMinutes,
-          status: day.status,
+          status: attendanceStatusLabel(day),
         });
       }
     }
@@ -2912,6 +2915,17 @@ export class ReportsService implements IReportsService {
       report.rows = report.rows.filter((row) =>
         keys.some((key) => String(row[key] ?? '').toLowerCase().includes(query)),
       );
+      report.meta = { ...report.meta, totalRecords: report.rows.length };
+    }
+
+    // The screen's Status and Work mode dropdowns, matched exactly.
+    const exact: [string, string | undefined][] = [
+      ['status', filter.status],
+      ['workMode', filter.workMode],
+    ];
+    for (const [key, wanted] of exact) {
+      if (!wanted) continue;
+      report.rows = report.rows.filter((row) => String(row[key] ?? '') === wanted);
       report.meta = { ...report.meta, totalRecords: report.rows.length };
     }
 
