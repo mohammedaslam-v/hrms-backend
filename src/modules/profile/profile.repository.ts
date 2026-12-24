@@ -1,5 +1,6 @@
 import { Pool, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { ApiError } from '../../utils/api-error';
+import { recordAudit } from '../../shared/audit';
 import { toDepartmentCode } from '../departments/departments.model';
 import { readEmployeeCategory } from '../../shared/employee-category';
 import { IProfileRepository } from './profile.repository.interface';
@@ -11,6 +12,7 @@ import {
 } from './ticket-auto-reassign';
 import {
   DismissEmployeeDto,
+  RejoinEmployeeDto,
   DocumentKey,
   HomeLocation,
   LocationSlot,
@@ -538,6 +540,62 @@ export class ProfileRepository implements IProfileRepository {
       const actor = await this.resolveActor(actorEmployeeId);
       await this.syncAdminAccountState(adminId, false, actor);
     }
+  }
+
+  async rejoinEmployee(employeeId: number, dto: RejoinEmployeeDto, actorEmployeeId: number): Promise<void> {
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      `SELECT admin_id, date_of_joining, date_of_leaving, last_working_day, resignation_date,
+              resignation_reason, is_notice_serving, is_rehire_eligible, exit_notes,
+              is_salary_stopped, salary_stop_reason, is_login_disabled
+         FROM hrms_employees
+        WHERE id = ?`,
+      [employeeId],
+    );
+    const before = rows[0];
+    if (!before) return;
+
+    const newJoining =
+      dto.mode === 'new_stint' && dto.rejoinDate ? dto.rejoinDate.slice(0, 10) : before.date_of_joining;
+
+    // One statement, so a half-done rejoin (exit cleared but still locked out,
+    // or the reverse) cannot happen.
+    await this.pool.execute(
+      `UPDATE hrms_employees
+          SET date_of_joining = ?,
+              date_of_leaving = NULL,
+              last_working_day = NULL,
+              resignation_date = NULL,
+              resignation_reason = NULL,
+              is_notice_serving = 0,
+              is_rehire_eligible = 1,
+              exit_notes = NULL,
+              is_salary_stopped = 0,
+              salary_stopped_at = NULL,
+              salary_stop_reason = NULL,
+              is_login_disabled = 0,
+              login_disabled_at = NULL
+        WHERE id = ?`,
+      [newJoining, employeeId],
+    );
+
+    // Back into the admin panel and ticket pool the exit took them out of.
+    await this.syncAdminAccountState((before.admin_id as number) ?? null, true);
+
+    // The previous stint is not kept anywhere else once the columns are
+    // cleared, so this row is its only record.
+    const { admin_id: _adminId, ...previous } = before;
+    await recordAudit(this.pool, {
+      actorEmployeeId,
+      action: 'employee.rejoined',
+      entityType: 'hrms_employee',
+      entityId: employeeId,
+      before: previous,
+      after: {
+        mode: dto.mode,
+        date_of_joining: newJoining,
+        note: dto.note?.trim() || null,
+      },
+    });
   }
 
   async updateSalaryStopped(employeeId: number, stopped: boolean, reason?: string | null): Promise<void> {

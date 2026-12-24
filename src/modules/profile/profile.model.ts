@@ -150,6 +150,25 @@ export interface DismissEmployeeDto {
   exitNotes?: string | null;
 }
 
+/**
+ * Bringing an exited employee back.
+ *
+ *  - 'new_stint': they left and are rejoining after a break. The rejoin date
+ *    becomes the new date of joining, so attendance, LOP and payroll count
+ *    from it and the gap is never charged as absence.
+ *  - 'withdrawn': the exit was withdrawn or recorded by mistake. The original
+ *    joining date stays — continuous service, as if they never left.
+ *
+ * Either way the exit fields are cleared, login and salary are restored, and
+ * the record as it was is kept in hrms_audit_log.
+ */
+export interface RejoinEmployeeDto {
+  mode: 'new_stint' | 'withdrawn';
+  /** Required for 'new_stint'; ignored for 'withdrawn'. YYYY-MM-DD. */
+  rejoinDate?: string | null;
+  note?: string | null;
+}
+
 export interface ToggleLoginDto {
   disabled: boolean;
 }

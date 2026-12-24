@@ -1,5 +1,6 @@
 import {
   DismissEmployeeDto,
+  RejoinEmployeeDto,
   DocumentKey,
   LocationSlot,
   ProfileRecord,
@@ -26,6 +27,9 @@ export interface IProfileRepository {
   updateLoginDisabled(employeeId: number, disabled: boolean, actorEmployeeId?: number): Promise<void>;
 
   dismissEmployee(employeeId: number, dto: DismissEmployeeDto, actorEmployeeId?: number): Promise<void>;
+
+  /** Clears an exit and restores access; the previous record goes to the audit log. */
+  rejoinEmployee(employeeId: number, dto: RejoinEmployeeDto, actorEmployeeId: number): Promise<void>;
 
   updateSalaryStopped(employeeId: number, stopped: boolean, reason?: string | null): Promise<void>;
 

@@ -33,6 +33,7 @@ export const createProfileRouter = (controller: ProfileController): Router => {
   router.put('/:id/locations', controller.saveLocations);
   router.post('/:id/personal-details', controller.updatePersonalDetails);
   router.post('/:id/dismiss', controller.dismissEmployee);
+  router.post('/:id/rejoin', controller.rejoinEmployee);
   router.post('/:id/toggle-salary', controller.toggleSalary);
   router.delete('/:id', controller.deleteEmployee);
   router.post('/:id/compensation', controller.updateCompensation);

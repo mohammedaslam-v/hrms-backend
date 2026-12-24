@@ -3,7 +3,7 @@ import { IProfileService } from './profile.service.interface';
 import { AuthenticatedRequest } from '../../middlewares/auth.middleware';
 import { ApiError } from '../../utils/api-error';
 import { asyncHandler } from '../../utils/async-handler';
-import { DismissEmployeeDto, DocumentKey, SaveDocumentDto, ToggleSalaryDto } from './profile.model';
+import { DismissEmployeeDto, RejoinEmployeeDto, DocumentKey, SaveDocumentDto, ToggleSalaryDto } from './profile.model';
 
 export class ProfileController {
   constructor(private readonly profileService: IProfileService) {}
@@ -82,6 +82,19 @@ export class ProfileController {
     res.json({
       success: true,
       message: 'Employee exit details recorded successfully.',
+    });
+  });
+
+  rejoinEmployee: RequestHandler = asyncHandler(async (req, res) => {
+    const { employeeId } = req as AuthenticatedRequest;
+    const subjectId = this.readId(req.params.id);
+    const body = (req.body ?? {}) as RejoinEmployeeDto;
+
+    const result = await this.profileService.rejoinEmployee(employeeId, subjectId, body);
+    res.json({
+      success: true,
+      message: 'Employee rejoined. Login and salary are active again.',
+      data: result,
     });
   });
 

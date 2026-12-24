@@ -1,4 +1,4 @@
-import { DismissEmployeeDto, DocumentFileResult, DocumentKey, ProfileDocument, ProfileView, SaveDocumentDto, ToggleSalaryDto, UpdateCompensationDto, CompensationView, UpdatePersonalDetailsDto, HomeLocationStatus, EmployeeLocations, SaveLocationsDto } from './profile.model';
+import { DismissEmployeeDto, RejoinEmployeeDto, DocumentFileResult, DocumentKey, ProfileDocument, ProfileView, SaveDocumentDto, ToggleSalaryDto, UpdateCompensationDto, CompensationView, UpdatePersonalDetailsDto, HomeLocationStatus, EmployeeLocations, SaveLocationsDto } from './profile.model';
 
 export interface IProfileService {
   getProfile(viewerId: number, subjectId: number): Promise<ProfileView>;
@@ -32,6 +32,12 @@ export interface IProfileService {
     subjectId: number,
     dto: DismissEmployeeDto,
   ): Promise<void>;
+
+  rejoinEmployee(
+    viewerId: number,
+    subjectId: number,
+    dto: RejoinEmployeeDto,
+  ): Promise<{ dateOfJoining: string }>;
 
   toggleSalary(
     viewerId: number,

@@ -27,6 +27,7 @@ import { IProfileService } from './profile.service.interface';
 import {
   CompensationView,
   DismissEmployeeDto,
+  RejoinEmployeeDto,
   DocumentFileResult,
   DocumentKey,
   EmployeeLocations,
@@ -376,6 +377,51 @@ export class ProfileService implements IProfileService {
     }
 
     await this.profileRepository.dismissEmployee(subjectId, dto, viewerId);
+  }
+
+  async rejoinEmployee(
+    viewerId: number,
+    subjectId: number,
+    dto: RejoinEmployeeDto,
+  ): Promise<{ dateOfJoining: string }> {
+    const access = await this.accessService.require(viewerId, subjectId);
+    if (access !== 'admin') {
+      throw ApiError.forbidden('Only administrators can rejoin an employee.');
+    }
+    if (viewerId === subjectId) {
+      throw ApiError.badRequest('Administrators cannot rejoin their own account.');
+    }
+    if (dto.mode !== 'new_stint' && dto.mode !== 'withdrawn') {
+      throw ApiError.badRequest('Choose whether this is a rejoin after a break or a withdrawn exit.');
+    }
+
+    const record = await this.profileRepository.findProfile(subjectId);
+    if (!record) {
+      throw ApiError.notFound('That employee record does not exist.');
+    }
+    const leftOn = record.dateOfLeaving ? String(record.dateOfLeaving).slice(0, 10) : null;
+    if (!leftOn) {
+      throw ApiError.badRequest('This employee has no exit recorded, so there is nothing to rejoin.');
+    }
+
+    let dateOfJoining = String(record.dateOfJoining).slice(0, 10);
+    if (dto.mode === 'new_stint') {
+      const rejoin = (dto.rejoinDate ?? '').slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(rejoin)) {
+        throw ApiError.badRequest('Enter the date they rejoin.');
+      }
+      // A rejoin on or before the old leaving date is not a new stint — the
+      // two would overlap. That case is a withdrawn exit.
+      if (rejoin <= leftOn) {
+        throw ApiError.badRequest(
+          `The rejoin date must be after the last working day (${leftOn}). If they never actually left, choose "Exit withdrawn".`,
+        );
+      }
+      dateOfJoining = rejoin;
+    }
+
+    await this.profileRepository.rejoinEmployee(subjectId, dto, viewerId);
+    return { dateOfJoining };
   }
 
   async toggleSalary(
