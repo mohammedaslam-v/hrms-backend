@@ -1,3 +1,4 @@
+import type { AppraisalOnSlip } from "../compensation/compensation.domain";
 export interface SalarySlipEmployee {
   id: number;
   code: string;
@@ -71,6 +72,8 @@ export interface SalarySlip {
   ytd: SalarySlipYtd;
   status: "Paid" | "Provisional";
   isFrozen: boolean;
+  /** Set only on the payslip for the month an appraisal starts. */
+  appraisal: AppraisalOnSlip | null;
 }
 
 export interface AnnualStructureView {

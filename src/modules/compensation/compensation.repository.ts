@@ -16,6 +16,7 @@ interface CompensationRow extends RowDataPacket, StoredCompensationColumns {
   effective_from: string;
   is_placeholder: number;
   created_at: string;
+  created_by: number | null;
 }
 
 /**
@@ -23,7 +24,7 @@ interface CompensationRow extends RowDataPacket, StoredCompensationColumns {
  * only have those. Rows written since have them cleared and carry payload_enc;
  * readFigures() picks whichever the row has.
  */
-const COLUMNS = `id, employee_id, effective_from, payload_enc, is_placeholder, created_at,
+const COLUMNS = `id, employee_id, effective_from, payload_enc, is_placeholder, created_at, created_by,
   ctc, variable_pay, bonus, esop_units, esop_vested_pct, revision_note,
   basic_monthly, hra_monthly, special_monthly, employer_pf_monthly,
   gratuity_monthly, employee_pf_monthly, professional_tax_monthly`;
@@ -48,6 +49,7 @@ export class CompensationRepository implements ICompensationRepository {
       ...readFigures(row, this.cipher),
       isPlaceholder: Boolean(row.is_placeholder),
       createdAt: row.created_at,
+      createdBy: row.created_by == null ? null : Number(row.created_by),
     };
   }
 
@@ -90,16 +92,20 @@ export class CompensationRepository implements ICompensationRepository {
   ): Promise<CompensationRecord> {
     // The edit form does not send the monthly breakup. Saving over an existing
     // revision keeps the breakup that row already had — the behaviour before
-    // encryption, when the update simply left those columns alone.
+    // encryption, when the update simply left those columns alone. The same for
+    // the appraisal mark: re-saving an appraisal's figures elsewhere keeps it one.
     let components = record.components;
-    if (components === undefined) {
+    let revisionKind = record.revisionKind;
+    if (components === undefined || revisionKind === undefined) {
       const [existing] = await this.pool.execute<CompensationRow[]>(
         `SELECT ${COLUMNS}
            FROM hrms_employee_compensation
           WHERE employee_id = ? AND effective_from = ?`,
         [record.employeeId, record.effectiveFrom],
       );
-      components = existing[0] ? readFigures(existing[0], this.cipher).components : null;
+      const before = existing[0] ? readFigures(existing[0], this.cipher) : null;
+      if (components === undefined) components = before?.components ?? null;
+      if (revisionKind === undefined) revisionKind = before?.revisionKind ?? null;
     }
 
     const figures: CompensationFigures = {
@@ -110,6 +116,7 @@ export class CompensationRepository implements ICompensationRepository {
       esopVestedPct: record.esopVestedPct ?? 0,
       revisionNote: record.revisionNote ?? null,
       components,
+      revisionKind,
     };
     const isPlaceholder = record.isPlaceholder ?? false;
 
@@ -142,7 +149,7 @@ export class CompensationRepository implements ICompensationRepository {
       entityType: 'hrms_employee_compensation',
       entityId: result.insertId || null,
       before: null,
-      after: { employeeId: record.employeeId, effectiveFrom: record.effectiveFrom, isPlaceholder },
+      after: { employeeId: record.employeeId, effectiveFrom: record.effectiveFrom, isPlaceholder, revisionKind },
     });
 
     return {
@@ -152,6 +159,7 @@ export class CompensationRepository implements ICompensationRepository {
       ...figures,
       isPlaceholder,
       createdAt: new Date().toISOString(),
+      createdBy,
     };
   }
 }

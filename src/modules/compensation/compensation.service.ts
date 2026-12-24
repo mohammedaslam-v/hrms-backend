@@ -1,5 +1,5 @@
 import { IClock } from '../../shared/clock';
-import { compensationOn } from './compensation.domain';
+import { compensationForMonth, compensationOn } from './compensation.domain';
 import { ICompensationRepository } from './compensation.repository.interface';
 import { ICompensationService } from './compensation.service.interface';
 import { CompensationRecord } from './compensation.model';
@@ -37,6 +37,14 @@ export class CompensationService implements ICompensationService {
 
   getHistoryForMany(employeeIds: number[]): Promise<Map<number, CompensationRecord[]>> {
     return this.compensationRepository.findHistoryForMany(employeeIds);
+  }
+
+  async getForMonth(
+    employeeId: number,
+    month: string,
+  ): Promise<{ applies: CompensationRecord | null; history: CompensationRecord[] }> {
+    const history = await this.compensationRepository.findHistory(employeeId);
+    return { applies: compensationForMonth(history, month, await this.clock.today()), history };
   }
 
   async getCurrent(employeeId: number): Promise<CompensationRecord | null> {

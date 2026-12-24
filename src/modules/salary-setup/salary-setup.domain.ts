@@ -1,5 +1,7 @@
 import type { SalaryComponents } from '../salary/salary.domain';
-import type { SalarySetupInput } from './salary-setup.model';
+import { ctcChange } from '../compensation/compensation.domain';
+import type { CompensationRecord } from '../compensation/compensation.model';
+import type { AppraisalInput, AppraisalTimelineEntry, SalarySetupInput } from './salary-setup.model';
 
 /** Above this a figure is a typo (an extra zero), not a salary. */
 export const MAX_ANNUAL_CTC = 100_000_000;
@@ -121,4 +123,93 @@ export function cleanSalaryInput(raw: Partial<SalarySetupInput> | null | undefin
       components: components.value,
     },
   };
+}
+
+// ───────────────────────────── appraisals ─────────────────────────────
+
+/** 'YYYY-MM' plus `delta` months. */
+export function shiftMonth(month: string, delta: number): string {
+  const [y, m] = month.split('-').map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + delta, 1));
+  return d.toISOString().slice(0, 7);
+}
+
+/**
+ * The months an appraisal may start in. From last month — December's payroll
+ * is processed in January, so a December appraisal may still be entered then —
+ * up to a year ahead. Further back would need arrears for months already paid.
+ */
+export function appraisalMonthRange(today: string): { earliestMonth: string; latestMonth: string } {
+  const thisMonth = today.slice(0, 7);
+  return { earliestMonth: shiftMonth(thisMonth, -1), latestMonth: shiftMonth(thisMonth, 12) };
+}
+
+export interface CleanAppraisal {
+  employeeId: number;
+  /** Always the 1st: payroll pays a month at one salary. */
+  effectiveFrom: string;
+  newCtc: number;
+  note: string | null;
+}
+
+export type CleanAppraisalResult = { ok: true; value: CleanAppraisal } | { ok: false; error: string };
+
+/** The appraisal form, checked. Pure: who may save it is the service's job. */
+export function cleanAppraisalInput(raw: Partial<AppraisalInput> | null | undefined, today: string): CleanAppraisalResult {
+  if (!raw || typeof raw !== 'object') return { ok: false, error: 'Nothing to save.' };
+
+  const employeeId = Number(raw.employeeId);
+  if (!Number.isInteger(employeeId) || employeeId <= 0) return { ok: false, error: 'Choose the employee.' };
+
+  const month = raw.effectiveMonth;
+  if (typeof month !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+    return { ok: false, error: 'Choose the month the appraisal starts.' };
+  }
+  const { earliestMonth, latestMonth } = appraisalMonthRange(today);
+  if (month < earliestMonth) {
+    return { ok: false, error: 'An appraisal can start at the earliest last month — older months are already processed.' };
+  }
+  if (month > latestMonth) return { ok: false, error: 'An appraisal can start at most a year ahead.' };
+
+  const newCtc = raw.newCtc;
+  if (!isWholeRupees(newCtc) || newCtc <= 0) return { ok: false, error: 'New annual CTC must be a whole amount above zero.' };
+  if (newCtc > MAX_ANNUAL_CTC) return { ok: false, error: 'New annual CTC looks too large — check for an extra zero.' };
+
+  const note = typeof raw.note === 'string' ? raw.note.trim() : '';
+  if (note.length > 255) return { ok: false, error: 'Note can be at most 255 characters.' };
+
+  return { ok: true, value: { employeeId, effectiveFrom: `${month}-01`, newCtc, note: note || null } };
+}
+
+/**
+ * Someone's pay history as the timeline shows it, newest first. Each step
+ * compares with the step before it; placeholders (dummy figures) are shown but
+ * never used as the "before" of a real change.
+ */
+export function buildTimeline(
+  history: CompensationRecord[],
+  today: string,
+  nameOf: (employeeId: number) => string | null,
+): AppraisalTimelineEntry[] {
+  const oldestFirst = [...history].sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom));
+  let previousReal: CompensationRecord | null = null;
+  const entries: AppraisalTimelineEntry[] = [];
+
+  oldestFirst.forEach((r, i) => {
+    const previousCtc = previousReal ? previousReal.ctc : null;
+    entries.push({
+      effectiveFrom: r.effectiveFrom,
+      ctc: r.ctc,
+      previousCtc,
+      ...ctcChange(previousCtc, r.ctc),
+      kind: r.revisionKind === 'appraisal' ? 'appraisal' : i === 0 ? 'joining' : 'revision',
+      note: r.revisionNote,
+      enteredBy: r.createdBy ? nameOf(r.createdBy) : null,
+      startsLater: r.effectiveFrom > today,
+      isPlaceholder: Boolean(r.isPlaceholder),
+    });
+    if (!r.isPlaceholder) previousReal = r;
+  });
+
+  return entries.reverse();
 }

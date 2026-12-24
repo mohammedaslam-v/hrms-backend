@@ -3,6 +3,7 @@ import { IAccessService } from "../access/access.service.interface";
 import { IAuthService } from "../auth/auth.service.interface";
 import { IAttendanceService } from "../attendance/attendance.service.interface";
 import { ICompensationService } from "../compensation/compensation.service.interface";
+import { appraisalStartingIn } from "../compensation/compensation.domain";
 import { ILeaveService } from "../leave/leave.service.interface";
 import { canSeeCompensation } from "../access/access.domain";
 import { CONTRACTOR_TDS_RATE, type SlipInputs, computeSlip } from "../payroll/payroll.domain";
@@ -43,6 +44,8 @@ interface GatheredPay {
   loan: EmployeeLoanView | null;
   /** What was pushed for this month, when it already was. */
   sent: PaidMonth | null;
+  /** An appraisal that starts this month, shown on this month's payslip only. */
+  appraisal: ReturnType<typeof appraisalStartingIn>;
 }
 
 export class SalaryService implements ISalaryService {
@@ -182,7 +185,9 @@ export class SalaryService implements ISalaryService {
     const [y, m] = month.split("-").map(Number);
     const monthDays = new Date(y, m, 0).getDate();
 
-    const comp = await this.compensationService.getCurrent(emp.id);
+    // The pay in force in that month — not today's. December processed in
+    // January is December's pay, even after a January appraisal has started.
+    const { applies: comp, history } = await this.compensationService.getForMonth(emp.id, month);
     const ctc = comp?.ctc || 0;
     const variablePay = comp?.variablePay || 0;
     const bonus = comp?.bonus || 0;
@@ -198,6 +203,7 @@ export class SalaryService implements ISalaryService {
       structure,
       tax,
       loan,
+      appraisal: appraisalStartingIn(history, month),
     };
 
     const dojMonth = emp.dateOfJoining ? emp.dateOfJoining.slice(0, 7) : "1970-01";
@@ -355,6 +361,7 @@ export class SalaryService implements ISalaryService {
             },
         status: isPaid ? "Paid" : "Provisional",
         isFrozen: isPaid,
+        appraisal: pay.appraisal,
       };
     }
 

@@ -21,4 +21,15 @@ export class SalarySetupController {
       data: { results },
     });
   });
+
+  listAppraisals: RequestHandler = asyncHandler(async (req, res) => {
+    const { employeeId } = req as AuthenticatedRequest;
+    res.json({ success: true, data: await this.service.listAppraisals(employeeId) });
+  });
+
+  saveAppraisal: RequestHandler = asyncHandler(async (req, res) => {
+    const { employeeId } = req as AuthenticatedRequest;
+    const row = await this.service.saveAppraisal(employeeId, req.body);
+    res.json({ success: true, message: `Appraisal saved for ${row.fullName}.`, data: row });
+  });
 }

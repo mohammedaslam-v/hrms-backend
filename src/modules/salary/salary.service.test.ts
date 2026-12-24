@@ -48,7 +48,10 @@ function harness(opts: {
       findSalaryPushes: async () => pushes,
     } as never,
     {
-      getCurrent: async () => ({ ctc: 600000, variablePay: 0, bonus: 0, components: null, isPlaceholder: false }),
+      getForMonth: async () => {
+        const pay = { ctc: 600000, variablePay: 0, bonus: 0, components: null, isPlaceholder: false, effectiveFrom: '2025-01-01' };
+        return { applies: pay, history: [pay] };
+      },
     } as never,
     { require: async () => opts.access ?? 'admin' } as never,
     {

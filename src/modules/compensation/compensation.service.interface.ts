@@ -27,6 +27,16 @@ export interface ICompensationService {
    * even when it has not started yet; pay itself must use getOnDateForMany.
    */
   getHistoryForMany(employeeIds: number[]): Promise<Map<number, CompensationRecord[]>>;
+
+  /**
+   * The revision payroll pays a month (YYYY-MM) at: the one in force on the
+   * month's last day (see compensationForMonth), plus the person's whole
+   * history, newest first, for anything that needs to compare revisions.
+   */
+  getForMonth(
+    employeeId: number,
+    month: string,
+  ): Promise<{ applies: CompensationRecord | null; history: CompensationRecord[] }>;
   recordRevision(
     record: Omit<CompensationRecord, 'id' | 'createdAt'>,
     createdBy: number,

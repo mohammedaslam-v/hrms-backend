@@ -4,9 +4,13 @@ import type { IAuthService } from '../auth/auth.service.interface';
 import { compensationOn } from '../compensation/compensation.domain';
 import type { CompensationRecord } from '../compensation/compensation.model';
 import type { ICompensationService } from '../compensation/compensation.service.interface';
-import { cleanSalaryInput } from './salary-setup.domain';
+import { appraisalMonthRange, buildTimeline, cleanAppraisalInput, cleanSalaryInput } from './salary-setup.domain';
 import {
   MAX_ROWS_PER_SAVE,
+  type AppraisalEmployeeRow,
+  type AppraisalInput,
+  type AppraisalsView,
+  type SalarySetupEmployee,
   type SalarySetupInput,
   type SalarySetupResult,
   type SalarySetupRow,
@@ -140,6 +144,101 @@ export class SalarySetupService implements ISalarySetupService {
 
     return results;
   }
+
+  // ───────────────────────────── appraisals ─────────────────────────────
+
+  async listAppraisals(viewerId: number): Promise<AppraisalsView> {
+    await this.assertAdmin(viewerId);
+    const today = await this.clock.today();
+    const employees = await this.repository.findCurrentEmployees(today);
+    const histories = await this.compensationService.getHistoryForMany(employees.map((e) => e.employeeId));
+    const nameOf = namesOf(employees);
+
+    return {
+      rows: employees.map((e) => appraisalRow(e, histories.get(e.employeeId) ?? [], today, nameOf)),
+      viewerId,
+      today,
+      ...appraisalMonthRange(today),
+    };
+  }
+
+  async saveAppraisal(viewerId: number, raw: unknown): Promise<AppraisalEmployeeRow> {
+    await this.assertAdmin(viewerId);
+    const today = await this.clock.today();
+    const cleaned = cleanAppraisalInput(raw as Partial<AppraisalInput>, today);
+    if (!cleaned.ok) throw ApiError.badRequest(cleaned.error);
+    const input = cleaned.value;
+
+    if (input.employeeId === viewerId) {
+      throw ApiError.forbidden('You cannot enter your own appraisal — ask another admin.');
+    }
+    const employees = await this.repository.findCurrentEmployees(today);
+    const employee = employees.find((e) => e.employeeId === input.employeeId);
+    if (!employee) throw ApiError.notFound('Employee not found, or has left.');
+
+    const history = (await this.compensationService.getHistoryForMany([input.employeeId])).get(input.employeeId) ?? [];
+    // What they were on before this appraisal: the latest real pay dated before
+    // it (re-saving the same month replaces that month's appraisal, so it is
+    // never its own "before").
+    const before = history
+      .filter((r) => r.effectiveFrom < input.effectiveFrom && !r.isPlaceholder)
+      .sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom))[0];
+    if (!before) {
+      throw ApiError.badRequest(
+        'This person has no salary on record before that month. Set their salary on the Salary setup tab first.',
+      );
+    }
+    if (before.ctc === input.newCtc) {
+      throw ApiError.badRequest('The new CTC is the same as their current CTC.');
+    }
+
+    await this.compensationService.recordRevision(
+      {
+        employeeId: input.employeeId,
+        effectiveFrom: input.effectiveFrom,
+        ctc: input.newCtc,
+        // Variable pay, bonus and ESOPs carry over; the monthly split follows the
+        // formula on the new CTC (a hand-set split was for the old figure).
+        variablePay: before.variablePay,
+        bonus: before.bonus,
+        esopUnits: before.esopUnits,
+        esopVestedPct: before.esopVestedPct,
+        revisionNote: input.note,
+        components: null,
+        isPlaceholder: false,
+        revisionKind: 'appraisal',
+      },
+      viewerId,
+    );
+
+    const updated = (await this.compensationService.getHistoryForMany([input.employeeId])).get(input.employeeId) ?? [];
+    return appraisalRow(employee, updated, today, namesOf(employees));
+  }
+}
+
+const namesOf = (employees: SalarySetupEmployee[]) => {
+  const names = new Map(employees.map((e) => [e.employeeId, e.fullName]));
+  return (id: number) => names.get(id) ?? null;
+};
+
+function appraisalRow(
+  employee: SalarySetupEmployee,
+  history: CompensationRecord[],
+  today: string,
+  nameOf: (id: number) => string | null,
+): AppraisalEmployeeRow {
+  const timeline = buildTimeline(history, today, nameOf);
+  const current = compensationOn(history, today);
+  const appraisals = timeline.filter((t) => t.kind === 'appraisal');
+  const last = appraisals.find((t) => !t.startsLater) ?? appraisals[0] ?? null;
+  return {
+    ...employee,
+    currentCtc: current && !current.isPlaceholder ? current.ctc : null,
+    currentSince: current && !current.isPlaceholder ? current.effectiveFrom : null,
+    lastAppraisal: last ? { effectiveFrom: last.effectiveFrom, increasePct: last.increasePct } : null,
+    appraisalCount: appraisals.length,
+    timeline,
+  };
 }
 
 /** The revision with the latest effective date, started or not. */

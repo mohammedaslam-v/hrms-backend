@@ -9,6 +9,8 @@ export const createSalarySetupRouter = (controller: SalarySetupController): Rout
 
   router.get('/', controller.list);
   router.post('/', controller.save);
+  router.get('/appraisals', controller.listAppraisals);
+  router.post('/appraisals', controller.saveAppraisal);
 
   return router;
 };

@@ -33,7 +33,12 @@ describe('stored compensation', () => {
 
   it('reads back every figure it sealed, breakup included', () => {
     const row = { employee_id: 336, payload_enc: sealFigures(336, figures, cipher) };
-    assert.deepEqual(readFigures(row, cipher), figures);
+    assert.deepEqual(readFigures(row, cipher), { ...figures, revisionKind: null });
+  });
+
+  it('keeps the appraisal mark through encryption', () => {
+    const row = { employee_id: 336, payload_enc: sealFigures(336, { ...figures, revisionKind: 'appraisal' }, cipher) };
+    assert.equal(readFigures(row, cipher).revisionKind, 'appraisal');
   });
 
   it('will not read one employee’s figures on another’s row', () => {

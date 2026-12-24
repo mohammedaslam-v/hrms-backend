@@ -1,6 +1,13 @@
 import type { SalaryComponents } from '../salary/salary.domain';
 
 /**
+ * Why a revision was made, when it matters for display. Only appraisals are
+ * marked: the payslip for the month an appraisal starts says so. Anything else
+ * (joining figure, correction, bulk update) is null.
+ */
+export type RevisionKind = 'appraisal';
+
+/**
  * What an employee is paid, as at a date.
  *
  * `hrms_employee_compensation` is a HISTORY: one row per revision, keyed on
@@ -30,6 +37,10 @@ export interface CompensationRecord {
    * Payouts refuse to run on it.
    */
   isPlaceholder?: boolean;
+  /** 'appraisal' when entered on the Appraisals tab; null otherwise. */
+  revisionKind?: RevisionKind | null;
+  /** Who saved this revision (employee id), when known. */
+  createdBy?: number | null;
 }
 
 /**
@@ -40,4 +51,4 @@ export interface CompensationRecord {
 export type CompensationFigures = Pick<
   CompensationRecord,
   'ctc' | 'variablePay' | 'bonus' | 'esopUnits' | 'esopVestedPct' | 'revisionNote'
-> & { components: SalaryComponents | null };
+> & { components: SalaryComponents | null; revisionKind?: RevisionKind | null };

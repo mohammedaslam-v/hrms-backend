@@ -6,7 +6,7 @@
  * been told about it.
  */
 
-import { CompensationFigures, CompensationRecord } from './compensation.model';
+import { CompensationFigures, CompensationRecord, RevisionKind } from './compensation.model';
 import type { SalaryComponents } from '../salary/salary.domain';
 import type { IFieldCipher } from '../../shared/field-cipher';
 
@@ -35,6 +35,81 @@ export function compensationOn(
   }
 
   return current;
+}
+
+/**
+ * The revision payroll uses for a month (YYYY-MM): the one in force on the
+ * month's last day, so a raise dated the 1st of a month pays that whole month
+ * and the months before it keep the old pay — December processed in January
+ * is still December's pay, even if a January raise has started by then.
+ *
+ * When nothing had started by the month's end, the earliest revision that has
+ * started by `today` stands in: pay entered later than someone's joining (the
+ * first figure loaded is dated after months they already worked) still pays
+ * those months, as it did before. A revision that has not started yet is never
+ * used for a month before it.
+ */
+export function compensationForMonth(
+  history: CompensationRecord[],
+  month: string,
+  today: string,
+): CompensationRecord | null {
+  const monthEnd = lastDayOfMonth(month);
+  const inForce = monthEnd ? compensationOn(history, monthEnd) : null;
+  if (inForce) return inForce;
+
+  let earliest: CompensationRecord | null = null;
+  for (const revision of history) {
+    if (revision.effectiveFrom > today) continue;
+    if (!earliest || revision.effectiveFrom < earliest.effectiveFrom) earliest = revision;
+  }
+  return earliest;
+}
+
+/** An appraisal as the payslip for its first month shows it. */
+export interface AppraisalOnSlip {
+  effectiveFrom: string;
+  /** Null when the appraisal is the first pay on record (nothing to compare). */
+  previousCtc: number | null;
+  newCtc: number;
+  increase: number | null;
+  /** One decimal, e.g. 12.5; null when there is no previous CTC. */
+  increasePct: number | null;
+  note: string | null;
+}
+
+/** The change from `before` to `after`, as the payslip and the timeline show it. */
+export function ctcChange(before: number | null, after: number) {
+  if (before == null || before <= 0) return { increase: null, increasePct: null };
+  return {
+    increase: after - before,
+    increasePct: Math.round(((after - before) / before) * 1000) / 10,
+  };
+}
+
+/**
+ * The appraisal that starts in this month (YYYY-MM), if any — shown on that
+ * month's payslip only. The months after it simply pay the new salary.
+ */
+export function appraisalStartingIn(history: CompensationRecord[], month: string): AppraisalOnSlip | null {
+  const appraisal = history.find(
+    (r) => r.revisionKind === 'appraisal' && !r.isPlaceholder && r.effectiveFrom.slice(0, 7) === month,
+  );
+  if (!appraisal) return null;
+
+  let previous: CompensationRecord | null = null;
+  for (const r of history) {
+    if (r.effectiveFrom >= appraisal.effectiveFrom || r.isPlaceholder) continue;
+    if (!previous || r.effectiveFrom > previous.effectiveFrom) previous = r;
+  }
+  const previousCtc = previous ? previous.ctc : null;
+  return {
+    effectiveFrom: appraisal.effectiveFrom,
+    previousCtc,
+    newCtc: appraisal.ctc,
+    ...ctcChange(previousCtc, appraisal.ctc),
+    note: appraisal.revisionNote,
+  };
 }
 
 /**
@@ -87,6 +162,7 @@ export const figuresToJson = (f: CompensationFigures): string =>
     esopVestedPct: f.esopVestedPct,
     revisionNote: f.revisionNote,
     components: f.components ?? null,
+    kind: f.revisionKind ?? null,
   });
 
 const num = (value: unknown, field: string): number => {
@@ -125,8 +201,11 @@ export function figuresFromJson(json: string): CompensationFigures {
     esopVestedPct: num(raw.esopVestedPct ?? 0, 'esopVestedPct'),
     revisionNote: typeof raw.revisionNote === 'string' ? raw.revisionNote : null,
     components,
+    revisionKind: readKind(raw.kind),
   };
 }
+
+const readKind = (value: unknown): RevisionKind | null => (value === 'appraisal' ? 'appraisal' : null);
 
 /**
  * A compensation row as it comes from the driver: the encrypted payload, plus

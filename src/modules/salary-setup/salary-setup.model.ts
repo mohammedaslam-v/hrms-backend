@@ -76,3 +76,55 @@ export interface SalarySetupResult {
 
 /** The most rows one save may carry — the whole company, with room to grow. */
 export const MAX_ROWS_PER_SAVE = 500;
+
+// ───────────────────────────── appraisals ─────────────────────────────
+
+/**
+ * What a revision was, on the timeline: the first pay on record ("joining"),
+ * an appraisal entered on the Appraisals tab, or any other salary update
+ * (Salary setup, a correction).
+ */
+export type TimelineKind = 'joining' | 'appraisal' | 'revision';
+
+/** One step in someone's pay history, newest first on the page. */
+export interface AppraisalTimelineEntry {
+  effectiveFrom: string;
+  ctc: number;
+  previousCtc: number | null;
+  increase: number | null;
+  increasePct: number | null;
+  kind: TimelineKind;
+  note: string | null;
+  /** Who saved it, by name, when known. */
+  enteredBy: string | null;
+  /** Dated after today: agreed, not started. */
+  startsLater: boolean;
+  isPlaceholder: boolean;
+}
+
+export interface AppraisalEmployeeRow extends SalarySetupEmployee {
+  /** Pay in force today; null when none has started. */
+  currentCtc: number | null;
+  currentSince: string | null;
+  lastAppraisal: { effectiveFrom: string; increasePct: number | null } | null;
+  appraisalCount: number;
+  timeline: AppraisalTimelineEntry[];
+}
+
+export interface AppraisalsView {
+  rows: AppraisalEmployeeRow[];
+  viewerId: number;
+  today: string;
+  /** The months an appraisal may start in (YYYY-MM), inclusive. */
+  earliestMonth: string;
+  latestMonth: string;
+}
+
+/** One appraisal as the page sends it. It always starts on the 1st of a month. */
+export interface AppraisalInput {
+  employeeId: number;
+  /** YYYY-MM */
+  effectiveMonth: string;
+  newCtc: number;
+  note?: string | null;
+}
