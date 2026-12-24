@@ -309,9 +309,12 @@ export class ProfileRepository implements IProfileRepository {
       }
 
       if (key === 'pan' && docNumber !== undefined) {
+        // A different PAN has not been checked yet: its status starts again.
+        // pan_status is assigned first, so it compares with the PAN before the change.
+        const newPan = docNumber ? docNumber.trim() : null;
         await this.pool.execute(
-          `UPDATE hrms_employees SET pan = ? WHERE id = ?`,
-          [docNumber ? docNumber.trim() : null, employeeId],
+          `UPDATE hrms_employees SET pan_status = IF(pan <=> ?, pan_status, NULL), pan = ? WHERE id = ?`,
+          [newPan, newPan, employeeId],
         );
       }
       return;
@@ -768,8 +771,13 @@ export class ProfileRepository implements IProfileRepository {
       empValues.push(dto.dateOfBirth?.trim() || null);
     }
     if (dto.pan !== undefined) {
+      const newPan = dto.pan?.trim() ? dto.pan.trim().toUpperCase() : null;
+      // A different PAN has not been checked yet: its status starts again.
+      // Assigned before `pan`, so it compares with the PAN before the change.
+      empUpdates.push(`pan_status = IF(pan <=> ?, pan_status, NULL)`);
+      empValues.push(newPan);
       empUpdates.push(`pan = ?`);
-      empValues.push(dto.pan?.trim() ? dto.pan.trim().toUpperCase() : null);
+      empValues.push(newPan);
     }
     if (dto.workLocation !== undefined) {
       empUpdates.push(`work_state = ?`);

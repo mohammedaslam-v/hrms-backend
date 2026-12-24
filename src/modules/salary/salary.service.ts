@@ -3,10 +3,14 @@ import { IAccessService } from "../access/access.service.interface";
 import { IAuthService } from "../auth/auth.service.interface";
 import { IAttendanceService } from "../attendance/attendance.service.interface";
 import { ICompensationService } from "../compensation/compensation.service.interface";
-import { appraisalStartingIn } from "../compensation/compensation.domain";
 import { ILeaveService } from "../leave/leave.service.interface";
 import { canSeeCompensation } from "../access/access.domain";
-import { CONTRACTOR_TDS_RATE, type SlipInputs, computeSlip } from "../payroll/payroll.domain";
+import {
+  INOPERATIVE_PAN_TDS_RATE,
+  type SlipInputs,
+  computeSlip,
+  contractorRateFor,
+} from "../payroll/payroll.domain";
 import type { IPayrollAdjustmentReader } from "../payroll/payroll.repository.interface";
 import {
   COMPANY_CONFIG,
@@ -19,6 +23,7 @@ import {
   previousMonth,
   ptOf,
   words,
+  type HigherTdsReason,
   type PaidMonth,
 } from "./salary.domain";
 import {
@@ -44,8 +49,6 @@ interface GatheredPay {
   loan: EmployeeLoanView | null;
   /** What was pushed for this month, when it already was. */
   sent: PaidMonth | null;
-  /** An appraisal that starts this month, shown on this month's payslip only. */
-  appraisal: ReturnType<typeof appraisalStartingIn>;
 }
 
 export class SalaryService implements ISalaryService {
@@ -187,7 +190,7 @@ export class SalaryService implements ISalaryService {
 
     // The pay in force in that month — not today's. December processed in
     // January is December's pay, even after a January appraisal has started.
-    const { applies: comp, history } = await this.compensationService.getForMonth(emp.id, month);
+    const { applies: comp } = await this.compensationService.getForMonth(emp.id, month);
     const ctc = comp?.ctc || 0;
     const variablePay = comp?.variablePay || 0;
     const bonus = comp?.bonus || 0;
@@ -203,7 +206,6 @@ export class SalaryService implements ISalaryService {
       structure,
       tax,
       loan,
-      appraisal: appraisalStartingIn(history, month),
     };
 
     const dojMonth = emp.dateOfJoining ? emp.dateOfJoining.slice(0, 7) : "1970-01";
@@ -243,6 +245,7 @@ export class SalaryService implements ISalaryService {
         attendanceLopDays: Math.min(monthDays, sent ? sent.lopDays : (live.get(month) ?? 0)),
         arrears: sent ? sent.arrearsAmount : arrearsOwed(paidBefore, measuredLop),
         loanEmi,
+        higherTds: emp.higherTds,
       },
     };
   }
@@ -351,17 +354,18 @@ export class SalaryService implements ISalaryService {
         ytd: emp.isContractor
           ? {
               annualCtc: ctc,
-              annualTax: Math.round(ctc * CONTRACTOR_TDS_RATE),
+              annualTax: Math.round(ctc * contractorRateFor(emp.higherTds)),
               tdsDeductedTillDate: f.tds * Math.max(1, m - 3),
             }
           : {
               annualCtc: ctc,
-              annualTax: tax.total,
+              annualTax: salariedAnnualTax(tax.total, s.grossA + variablePay + bonus, emp.higherTds),
               tdsDeductedTillDate: tax.monthly * Math.max(1, m - 3),
             },
         status: isPaid ? "Paid" : "Provisional",
         isFrozen: isPaid,
-        appraisal: pay.appraisal,
+        // What the slip was worked out with — a slip saved before this rule says nothing.
+        higherTds: f.higherTds ?? null,
       };
     }
 
@@ -388,8 +392,9 @@ export class SalaryService implements ISalaryService {
           grossMonthly: Math.round(ctc / 12),
           variablePay,
           bonus,
-          annualTax: Math.round((ctc + variablePay + bonus) * CONTRACTOR_TDS_RATE),
-          contractorTdsRate: CONTRACTOR_TDS_RATE,
+          annualTax: Math.round((ctc + variablePay + bonus) * contractorRateFor(emp.higherTds)),
+          contractorTdsRate: contractorRateFor(emp.higherTds),
+          higherTds: emp.higherTds,
         }
       : {
           isContractor: false,
@@ -410,7 +415,8 @@ export class SalaryService implements ISalaryService {
           grossMonthly: s.grossM,
           variablePay,
           bonus,
-          annualTax: tax.total,
+          annualTax: salariedAnnualTax(tax.total, s.grossA + variablePay + bonus, emp.higherTds),
+          higherTds: emp.higherTds,
         };
 
     const savedByMonth = new Map(savedSlips.map((row) => [row.month, row]));
@@ -457,4 +463,12 @@ export class SalaryService implements ISalaryService {
       },
     };
   }
+}
+
+/**
+ * An employee's tax for the year: the slab tax, or — when their PAN is
+ * inoperative or missing — the higher of that and 20% of the year's pay.
+ */
+function salariedAnnualTax(normal: number, annualGross: number, higherTds: HigherTdsReason | null): number {
+  return higherTds ? Math.max(normal, Math.round(annualGross * INOPERATIVE_PAN_TDS_RATE)) : normal;
 }

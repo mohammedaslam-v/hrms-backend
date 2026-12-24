@@ -45,6 +45,8 @@ function harness(history: CompensationRecord[] = []) {
   const written: Array<Omit<CompensationRecord, 'id' | 'createdAt'>> = [];
   const repo: ISalarySetupRepository = {
     findCurrentEmployees: async () => [employee(ADMIN), employee(STAFF), employee(OTHER), employee(CONTRACTOR)],
+    findPanStatuses: async () => [],
+    setPanStatus: async () => {},
   };
   const comp = {
     getHistoryForMany: async (ids: number[]) =>

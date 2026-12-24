@@ -2,8 +2,8 @@ import type { SalaryComponents } from '../salary/salary.domain';
 
 /**
  * Why a revision was made, when it matters for display. Only appraisals are
- * marked: the payslip for the month an appraisal starts says so. Anything else
- * (joining figure, correction, bulk update) is null.
+ * marked, so the Appraisals tab can tell them from other salary updates.
+ * Anything else (joining figure, correction, bulk update) is null.
  */
 export type RevisionKind = 'appraisal';
 

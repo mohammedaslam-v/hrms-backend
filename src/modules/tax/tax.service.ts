@@ -6,6 +6,9 @@ import { payStructure } from "../salary/salary.domain";
 import {
   CONTRACTOR_TDS_NOTE,
   computeContractorTdsComputation,
+  contractorTdsRateFor,
+  higherTdsNote,
+  withHigherTds,
   computeTaxComputation,
   computeTdsSchedule,
   TAX_CONFIG,
@@ -42,9 +45,12 @@ export class TaxService implements ITaxService {
     // A contractor pays a flat TDS on the whole fee; an employee's CTC splits
     // into salary heads and goes through the new-regime slabs.
     const structure = employee.isContractor ? null : payStructure(ctc, comp?.components);
-    const { computation, slabRows } = structure
+    const normal = structure
       ? computeTaxComputation(structure.basicA, structure.hraA, structure.specialA, variablePay, bonus)
-      : computeContractorTdsComputation(ctc, variablePay, bonus);
+      : computeContractorTdsComputation(ctc, variablePay, bonus, contractorTdsRateFor(employee.higherTds));
+    const slabRows = normal.slabRows;
+    const computation =
+      structure && employee.higherTds ? withHigherTds(normal.computation) : normal.computation;
 
     const actualDeducted = await this.taxRepository.findYtdTdsDeducted(
       subjectId,
@@ -58,7 +64,11 @@ export class TaxService implements ITaxService {
       computation.monthlyTds,
       todayIso,
       actualDeducted,
-      employee.isContractor ? CONTRACTOR_TDS_NOTE : undefined,
+      employee.higherTds
+        ? higherTdsNote(employee.higherTds, employee.isContractor)
+        : employee.isContractor
+          ? CONTRACTOR_TDS_NOTE
+          : undefined,
     );
 
     return {
@@ -112,10 +122,11 @@ export class TaxService implements ITaxService {
       // Same rule as the person's own tax page: a contractor is a flat TDS on
       // the whole fee, an employee goes through the slabs.
       const { computation } = employee.isContractor
-        ? computeContractorTdsComputation(ctc, variablePay, bonus)
+        ? computeContractorTdsComputation(ctc, variablePay, bonus, contractorTdsRateFor(employee.higherTds))
         : (() => {
             const s = payStructure(ctc, comp?.components);
-            return computeTaxComputation(s.basicA, s.hraA, s.specialA, variablePay, bonus);
+            const normal = computeTaxComputation(s.basicA, s.hraA, s.specialA, variablePay, bonus);
+            return employee.higherTds ? { ...normal, computation: withHigherTds(normal.computation) } : normal;
           })();
 
       return {
@@ -125,6 +136,7 @@ export class TaxService implements ITaxService {
         department: employee.department,
         pan: employee.pan,
         isContractor: employee.isContractor,
+        higherTds: employee.higherTds,
         grossSalary: computation.grossSalary,
         stdDeduction: computation.stdDeduction,
         taxableIncome: computation.taxableIncome,

@@ -66,49 +66,12 @@ export function compensationForMonth(
   return earliest;
 }
 
-/** An appraisal as the payslip for its first month shows it. */
-export interface AppraisalOnSlip {
-  effectiveFrom: string;
-  /** Null when the appraisal is the first pay on record (nothing to compare). */
-  previousCtc: number | null;
-  newCtc: number;
-  increase: number | null;
-  /** One decimal, e.g. 12.5; null when there is no previous CTC. */
-  increasePct: number | null;
-  note: string | null;
-}
-
 /** The change from `before` to `after`, as the payslip and the timeline show it. */
 export function ctcChange(before: number | null, after: number) {
   if (before == null || before <= 0) return { increase: null, increasePct: null };
   return {
     increase: after - before,
     increasePct: Math.round(((after - before) / before) * 1000) / 10,
-  };
-}
-
-/**
- * The appraisal that starts in this month (YYYY-MM), if any — shown on that
- * month's payslip only. The months after it simply pay the new salary.
- */
-export function appraisalStartingIn(history: CompensationRecord[], month: string): AppraisalOnSlip | null {
-  const appraisal = history.find(
-    (r) => r.revisionKind === 'appraisal' && !r.isPlaceholder && r.effectiveFrom.slice(0, 7) === month,
-  );
-  if (!appraisal) return null;
-
-  let previous: CompensationRecord | null = null;
-  for (const r of history) {
-    if (r.effectiveFrom >= appraisal.effectiveFrom || r.isPlaceholder) continue;
-    if (!previous || r.effectiveFrom > previous.effectiveFrom) previous = r;
-  }
-  const previousCtc = previous ? previous.ctc : null;
-  return {
-    effectiveFrom: appraisal.effectiveFrom,
-    previousCtc,
-    newCtc: appraisal.ctc,
-    ...ctcChange(previousCtc, appraisal.ctc),
-    note: appraisal.revisionNote,
   };
 }
 

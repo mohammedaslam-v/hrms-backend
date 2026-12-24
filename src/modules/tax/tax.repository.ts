@@ -1,4 +1,5 @@
 import { Pool, RowDataPacket } from "mysql2/promise";
+import { PAN_SQL, higherTdsReason, readPanStatus } from "../salary/salary.domain";
 import { EmployeeTaxMeta } from "./tax.model";
 import { ITaxRepository } from "./tax.repository.interface";
 
@@ -11,6 +12,7 @@ interface EmpRow extends RowDataPacket {
   pan: string | null;
   date_of_joining: string;
   employment_type: string | null;
+  pan_status: string | null;
 }
 
 interface TdsSumRow extends RowDataPacket {
@@ -42,6 +44,7 @@ export class TaxRepository implements ITaxRepository {
       pan: r.pan || "PENDING",
       dateOfJoining: r.date_of_joining,
       isContractor,
+      higherTds: higherTdsReason(r.pan, readPanStatus(r.pan_status)),
     };
   }
 
@@ -49,9 +52,10 @@ export class TaxRepository implements ITaxRepository {
     const [rows] = await this.pool.execute<EmpRow[]>(
       `SELECT e.id, e.employee_code, e.full_name, e.designation,
               COALESCE(d.name, e.department) AS department,
-              e.pan, e.date_of_joining, e.employment_type
+              ${PAN_SQL} AS pan, e.date_of_joining, e.employment_type, e.pan_status
          FROM hrms_employees e
          LEFT JOIN departments d ON d.id = e.department_id
+         LEFT JOIN admins a ON a.id = e.admin_id AND a.deleted_at IS NULL
         WHERE e.id = ?`,
       [employeeId],
     );
@@ -69,9 +73,10 @@ export class TaxRepository implements ITaxRepository {
     const [rows] = await this.pool.query<EmpRow[]>(
       `SELECT e.id, e.employee_code, e.full_name, e.designation,
               COALESCE(d.name, e.department) AS department,
-              e.pan, e.date_of_joining, e.employment_type
+              ${PAN_SQL} AS pan, e.date_of_joining, e.employment_type, e.pan_status
          FROM hrms_employees e
          LEFT JOIN departments d ON d.id = e.department_id
+         LEFT JOIN admins a ON a.id = e.admin_id AND a.deleted_at IS NULL
         WHERE e.date_of_leaving IS NULL OR e.date_of_leaving >= CURDATE()
         ORDER BY e.full_name ASC`,
     );

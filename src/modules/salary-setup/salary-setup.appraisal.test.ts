@@ -56,7 +56,7 @@ function harness(history: CompensationRecord[]) {
     getCurrentEmployee: async (id: number) => ({ tiers: id === ADMIN ? ['admin', 'employee'] : ['employee'] }),
   } as unknown as IAuthService;
   const clock: IClock = { today: async () => TODAY };
-  const repo = { findCurrentEmployees: async () => [employee(ADMIN), employee(STAFF), employee(NEW_JOINER)] };
+  const repo = { findCurrentEmployees: async () => [employee(ADMIN), employee(STAFF), employee(NEW_JOINER)], findPanStatuses: async () => [], setPanStatus: async () => {} };
   return { service: new SalarySetupService(repo, comp, auth, clock), written };
 }
 
@@ -82,6 +82,10 @@ test('saving records a marked appraisal from the 1st, carrying variable pay and 
   assert.equal(row.timeline[0].increasePct, 10);
   assert.equal(row.timeline[0].startsLater, true);
   assert.equal(row.currentCtc, 600000); // not started yet
+  // Saved for a future month: upcoming, not the "last appraisal" yet.
+  assert.equal(row.lastAppraisal, null);
+  assert.deepEqual(row.upcomingAppraisal, { effectiveFrom: '2027-01-01', increasePct: 10 });
+  assert.equal(row.appraisalCount, 0);
 });
 
 test('refused: own appraisal, non-admin, no pay on record, unchanged CTC', async () => {
@@ -107,4 +111,18 @@ test('the timeline labels joining, updates and appraisals, newest first, with wh
   assert.equal(timeline[0].increasePct, 10);
   assert.equal(timeline[2].previousCtc, null);
   assert.equal(timeline[0].enteredBy, 'Admin One');
+});
+
+test('an appraisal becomes the last appraisal once its date arrives', async () => {
+  const { service } = harness([
+    rev('2026-04-01', 600000),
+    rev('2026-12-01', 660000, { revisionKind: 'appraisal' }),
+    rev('2027-04-01', 726000, { revisionKind: 'appraisal' }),
+  ]);
+  const view = await service.listAppraisals(ADMIN);
+  const row = view.rows.find((r) => r.employeeId === STAFF)!;
+  assert.deepEqual(row.lastAppraisal, { effectiveFrom: '2026-12-01', increasePct: 10 });
+  assert.deepEqual(row.upcomingAppraisal, { effectiveFrom: '2027-04-01', increasePct: 10 });
+  assert.equal(row.appraisalCount, 1);
+  assert.equal(row.currentCtc, 660000);
 });

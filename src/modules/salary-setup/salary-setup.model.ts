@@ -1,4 +1,4 @@
-import type { SalaryComponents } from '../salary/salary.domain';
+import type { HigherTdsReason, PanStatus, SalaryComponents } from '../salary/salary.domain';
 
 /**
  * Salary setup: one admin screen listing every current employee with their
@@ -106,7 +106,11 @@ export interface AppraisalEmployeeRow extends SalarySetupEmployee {
   /** Pay in force today; null when none has started. */
   currentCtc: number | null;
   currentSince: string | null;
+  /** The latest appraisal whose date has arrived; a future one is not "last" yet. */
   lastAppraisal: { effectiveFrom: string; increasePct: number | null } | null;
+  /** The next appraisal saved with a date still ahead, if any. */
+  upcomingAppraisal: { effectiveFrom: string; increasePct: number | null } | null;
+  /** Appraisals that have taken effect. */
   appraisalCount: number;
   timeline: AppraisalTimelineEntry[];
 }
@@ -127,4 +131,38 @@ export interface AppraisalInput {
   effectiveMonth: string;
   newCtc: number;
   note?: string | null;
+}
+
+// ───────────────────────────── PAN status ─────────────────────────────
+
+/** One person's PAN and the status HR marked after checking the Income Tax portal. */
+export interface PanStatusRow {
+  employeeId: number;
+  employeeCode: string;
+  fullName: string;
+  designation: string | null;
+  department: string | null;
+  category: string | null;
+  isContractor: boolean;
+  /** The PAN on record (HR needs it to check the portal); null when none. */
+  pan: string | null;
+  /** False when the PAN is missing or not in the right shape — the higher TDS rate then applies. */
+  hasValidPan: boolean;
+  /** Null = not checked yet. */
+  panStatus: PanStatus | null;
+  checkedAt: string | null;
+  checkedBy: string | null;
+  /** Whether payroll takes the higher TDS rate for them, and why. */
+  higherTds: HigherTdsReason | null;
+}
+
+export interface PanStatusView {
+  rows: PanStatusRow[];
+  viewerId: number;
+}
+
+/** One change from the page: a status, or null to go back to "not checked". */
+export interface PanStatusInput {
+  employeeId: number;
+  status: PanStatus | null;
 }

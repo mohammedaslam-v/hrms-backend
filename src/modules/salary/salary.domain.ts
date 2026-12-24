@@ -65,6 +65,10 @@ export const COMPANY_CONFIG = {
   // (u/s 194C) on 16 Dec 2026; it was 10% before. Payslip, payroll, My tax
   // and the Company TDS register all read this one figure.
   contractorTdsRate: 0.01,
+  // PAN inoperative (not linked with Aadhaar) or not on record: HR decided
+  // 23 Dec 2026 — contractors 20% instead of 1%; salaried employees the higher
+  // of their normal TDS and 20%. HR marks each PAN Operative/Inoperative.
+  inoperativePanTdsRate: 0.2,
   rebateCap: 1200000,
   rebateMax: 60000,
   cess: 0.04,
@@ -344,3 +348,37 @@ export function words(n: number): string {
 
   return s.trim() + " rupees only";
 }
+
+
+// ───────────────────────────── PAN status ─────────────────────────────
+
+/** What HR has marked after checking the Income Tax portal; null = not checked yet. */
+export type PanStatus = 'operative' | 'inoperative';
+
+/** Why someone pays the higher TDS rate, or null when they do not. */
+export type HigherTdsReason = 'inoperative' | 'missing';
+
+/** A PAN in the right shape: 5 letters, 4 digits, 1 letter. */
+export const isValidPan = (pan: string | null | undefined): boolean =>
+  /^[A-Z]{5}[0-9]{4}[A-Z]$/.test((pan ?? '').trim().toUpperCase());
+
+/**
+ * Whether the higher TDS rate applies. The law treats "no PAN" and "PAN
+ * inoperative" alike, so a missing PAN applies it without HR marking anything;
+ * a PAN nobody has checked yet keeps the normal rate.
+ */
+export function higherTdsReason(pan: string | null | undefined, status: PanStatus | null | undefined): HigherTdsReason | null {
+  if (!isValidPan(pan)) return 'missing';
+  return status === 'inoperative' ? 'inoperative' : null;
+}
+
+/** Reads a stored pan_status value; anything else is "not checked". */
+export const readPanStatus = (value: unknown): PanStatus | null =>
+  value === 'operative' || value === 'inoperative' ? value : null;
+
+/**
+ * The PAN on record, as SQL: HRMS's own column, else the legacy admins row —
+ * the order the profile shows it in. Needs `hrms_employees e` and `admins a`
+ * (LEFT JOIN admins a ON a.id = e.admin_id AND a.deleted_at IS NULL).
+ */
+export const PAN_SQL = `COALESCE(NULLIF(TRIM(e.pan), ''), NULLIF(TRIM(a.pan), ''))`;

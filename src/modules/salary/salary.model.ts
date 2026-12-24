@@ -1,4 +1,4 @@
-import type { AppraisalOnSlip } from "../compensation/compensation.domain";
+import type { HigherTdsReason } from "./salary.domain";
 export interface SalarySlipEmployee {
   id: number;
   code: string;
@@ -72,8 +72,8 @@ export interface SalarySlip {
   ytd: SalarySlipYtd;
   status: "Paid" | "Provisional";
   isFrozen: boolean;
-  /** Set only on the payslip for the month an appraisal starts. */
-  appraisal: AppraisalOnSlip | null;
+  /** Set when this slip's TDS was taken at the higher rate (PAN inoperative / missing). */
+  higherTds: HigherTdsReason | null;
 }
 
 export interface AnnualStructureView {
@@ -98,6 +98,8 @@ export interface AnnualStructureView {
   variablePay: number;
   bonus: number;
   annualTax: number;
+  /** Set when the higher TDS rate applies to them now. */
+  higherTds: HigherTdsReason | null;
 }
 
 export interface PayslipHistoryItem {

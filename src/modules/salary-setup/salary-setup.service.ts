@@ -10,6 +10,8 @@ import {
   type AppraisalEmployeeRow,
   type AppraisalInput,
   type AppraisalsView,
+  type PanStatusInput,
+  type PanStatusView,
   type SalarySetupEmployee,
   type SalarySetupInput,
   type SalarySetupResult,
@@ -214,6 +216,65 @@ export class SalarySetupService implements ISalarySetupService {
     const updated = (await this.compensationService.getHistoryForMany([input.employeeId])).get(input.employeeId) ?? [];
     return appraisalRow(employee, updated, today, namesOf(employees));
   }
+
+  // ───────────────────────────── PAN status ─────────────────────────────
+
+  async listPanStatuses(viewerId: number, employeeId?: number): Promise<PanStatusView> {
+    await this.assertAdmin(viewerId);
+    const id = employeeId && Number.isInteger(employeeId) && employeeId > 0 ? employeeId : undefined;
+    const rows = await this.repository.findPanStatuses(await this.clock.today(), id);
+    if (id && rows.length === 0) throw ApiError.notFound('Employee not found.');
+    return { rows, viewerId };
+  }
+
+  async savePanStatuses(viewerId: number, rawRows: unknown): Promise<SalarySetupResult[]> {
+    await this.assertAdmin(viewerId);
+    if (!Array.isArray(rawRows) || rawRows.length === 0) throw ApiError.badRequest('Nothing to save.');
+    if (rawRows.length > MAX_ROWS_PER_SAVE) {
+      throw ApiError.badRequest(`At most ${MAX_ROWS_PER_SAVE} rows can be saved at once.`);
+    }
+
+    const today = await this.clock.today();
+    const known = new Set((await this.repository.findPanStatuses(today)).map((r) => r.employeeId));
+    const results: SalarySetupResult[] = [];
+    const seen = new Set<number>();
+
+    for (const raw of rawRows) {
+      const row = (raw ?? {}) as Partial<PanStatusInput>;
+      const employeeId = Number(row.employeeId) || 0;
+      const status = row.status ?? null;
+      if (!Number.isInteger(employeeId) || employeeId <= 0) {
+        results.push({ employeeId, ok: false, error: 'Employee is missing.' });
+        continue;
+      }
+      if (status !== null && status !== 'operative' && status !== 'inoperative') {
+        results.push({ employeeId, ok: false, error: 'Status must be Operative, Inoperative or Not checked.' });
+        continue;
+      }
+      if (seen.has(employeeId)) {
+        results.push({ employeeId, ok: false, error: 'This employee appears twice in one save.' });
+        continue;
+      }
+      seen.add(employeeId);
+      // It decides their own TDS, so — as with pay — another admin marks it.
+      if (employeeId === viewerId) {
+        results.push({ employeeId, ok: false, error: 'You cannot mark your own PAN status — ask another admin.' });
+        continue;
+      }
+      // A leaver's profile may still be corrected, so look them up if not current.
+      if (!known.has(employeeId) && (await this.repository.findPanStatuses(today, employeeId)).length === 0) {
+        results.push({ employeeId, ok: false, error: 'Employee not found.' });
+        continue;
+      }
+      try {
+        await this.repository.setPanStatus(employeeId, status, viewerId);
+        results.push({ employeeId, ok: true });
+      } catch {
+        results.push({ employeeId, ok: false, error: 'Could not save this row — try again.' });
+      }
+    }
+    return results;
+  }
 }
 
 const namesOf = (employees: SalarySetupEmployee[]) => {
@@ -230,13 +291,18 @@ function appraisalRow(
   const timeline = buildTimeline(history, today, nameOf);
   const current = compensationOn(history, today);
   const appraisals = timeline.filter((t) => t.kind === 'appraisal');
-  const last = appraisals.find((t) => !t.startsLater) ?? appraisals[0] ?? null;
+  const started = appraisals.filter((t) => !t.startsLater);
+  // Newest first, so the last future entry is the nearest one ahead.
+  const ahead = appraisals.filter((t) => t.startsLater);
+  const last = started[0] ?? null;
+  const next = ahead[ahead.length - 1] ?? null;
   return {
     ...employee,
     currentCtc: current && !current.isPlaceholder ? current.ctc : null,
     currentSince: current && !current.isPlaceholder ? current.effectiveFrom : null,
     lastAppraisal: last ? { effectiveFrom: last.effectiveFrom, increasePct: last.increasePct } : null,
-    appraisalCount: appraisals.length,
+    upcomingAppraisal: next ? { effectiveFrom: next.effectiveFrom, increasePct: next.increasePct } : null,
+    appraisalCount: started.length,
     timeline,
   };
 }

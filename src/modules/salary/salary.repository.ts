@@ -1,3 +1,4 @@
+import { PAN_SQL, higherTdsReason, readPanStatus } from "./salary.domain";
 import { Pool, RowDataPacket } from "mysql2/promise";
 import { maskAccount } from "../../shared/bank-mask";
 import {
@@ -21,6 +22,7 @@ interface EmpRow extends RowDataPacket {
   ifsc_code: string | null;
   work_state: string;
   employment_type: string;
+  pan_status: string | null;
 }
 
 interface LRow extends RowDataPacket, LoanRow {}
@@ -38,10 +40,11 @@ export class SalaryRepository implements ISalaryRepository {
     const [rows] = await this.pool.execute<EmpRow[]>(
       `SELECT e.id, e.employee_code, e.full_name, e.designation,
               COALESCE(d.name, e.department) AS department,
-              e.date_of_joining, e.date_of_leaving, e.pan, e.uan, e.account_no, e.ifsc_code,
-              e.work_state, e.employment_type
+              e.date_of_joining, e.date_of_leaving, ${PAN_SQL} AS pan, e.uan, e.account_no, e.ifsc_code,
+              e.work_state, e.employment_type, e.pan_status
          FROM hrms_employees e
          LEFT JOIN departments d ON d.id = e.department_id
+         LEFT JOIN admins a ON a.id = e.admin_id AND a.deleted_at IS NULL
         WHERE e.id = ?`,
       [employeeId],
     );
@@ -68,6 +71,7 @@ export class SalaryRepository implements ISalaryRepository {
       ifsc: r.ifsc_code || "—",
       workState: r.work_state || "Karnataka",
       isContractor,
+      higherTds: higherTdsReason(r.pan, readPanStatus(r.pan_status)),
     };
   }
 

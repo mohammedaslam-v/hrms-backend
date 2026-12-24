@@ -1,4 +1,4 @@
-import { COMPANY_CONFIG } from "../salary/salary.domain";
+import { COMPANY_CONFIG, type HigherTdsReason } from "../salary/salary.domain";
 import { SlabBreakupRow, SurchargeInfo, TaxComputationView, TdsScheduleView } from "./tax.model";
 
 export const TAX_CONFIG = {
@@ -178,8 +178,9 @@ export function computeContractorTdsComputation(
   annualFee: number,
   variablePay: number = 0,
   bonus: number = 0,
+  /** 1% normally; 20% when the PAN is inoperative or missing. */
+  rate: number = COMPANY_CONFIG.contractorTdsRate,
 ): { computation: TaxComputationView; slabRows: SlabBreakupRow[] } {
-  const rate = COMPANY_CONFIG.contractorTdsRate;
   const grossSalary = annualFee + variablePay + bonus;
   const totalTax = Math.round(grossSalary * rate);
   const monthlyTds = Math.round(Math.round(annualFee / 12) * rate);
@@ -214,6 +215,38 @@ export function computeContractorTdsComputation(
 
 export const CONTRACTOR_TDS_NOTE =
   "A flat 1% TDS (u/s 194C) is deducted from every payout — retainer, arrears, incentive and bonus. No PF, professional tax or gratuity.";
+
+/** A contractor's rate: 1%, or 20% when their PAN is inoperative or missing. */
+export const contractorTdsRateFor = (higherTds: HigherTdsReason | null | undefined): number =>
+  higherTds ? COMPANY_CONFIG.inoperativePanTdsRate : COMPANY_CONFIG.contractorTdsRate;
+
+/**
+ * An employee whose PAN is inoperative or missing pays the higher of their
+ * normal tax and 20% of their pay — for the year, and for each month's salary
+ * (payroll takes the same higher of the two on every slip).
+ */
+export function withHigherTds(c: TaxComputationView): TaxComputationView {
+  const rate = COMPANY_CONFIG.inoperativePanTdsRate;
+  const totalTax = Math.max(c.totalTax, Math.round(c.grossSalary * rate));
+  const monthlySalary = (c.basicAnnual + c.hraAnnual + c.specialAnnual) / 12;
+  return {
+    ...c,
+    totalTax,
+    monthlyTds: Math.max(c.monthlyTds, Math.round(monthlySalary * rate)),
+    effectiveTaxRate: c.grossSalary > 0 ? (totalTax / c.grossSalary) * 100 : 0,
+  };
+}
+
+/** The note on the TDS schedule when the higher rate applies. */
+export function higherTdsNote(reason: HigherTdsReason, isContractor: boolean): string {
+  const why =
+    reason === 'missing'
+      ? "No valid PAN is on record"
+      : "This PAN is inoperative (not linked with Aadhaar)";
+  return isContractor
+    ? `${why}, so TDS is deducted at 20% instead of 1% on every payout.`
+    : `${why}, so TDS is the higher of the normal tax and 20% of pay.`;
+}
 
 export function computeTdsSchedule(
   totalTax: number,

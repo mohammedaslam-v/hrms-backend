@@ -1,6 +1,7 @@
 import type {
   AppraisalEmployeeRow,
   AppraisalsView,
+  PanStatusView,
   SalarySetupInput,
   SalarySetupResult,
   SalarySetupView,
@@ -25,6 +26,15 @@ export interface ISalarySetupService {
    * with the updated timeline.
    */
   saveAppraisal(viewerId: number, input: unknown): Promise<AppraisalEmployeeRow>;
+
+  /** Everyone's PAN and PAN status — or one person's, for their profile. Admins only. */
+  listPanStatuses(viewerId: number, employeeId?: number): Promise<PanStatusView>;
+
+  /**
+   * Saves what HR marked after checking the Income Tax portal: Operative,
+   * Inoperative, or null for "not checked". Rows succeed or fail on their own.
+   */
+  savePanStatuses(viewerId: number, rows: unknown): Promise<SalarySetupResult[]>;
 }
 
 export type { SalarySetupInput };

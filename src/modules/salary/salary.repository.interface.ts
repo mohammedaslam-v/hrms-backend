@@ -1,3 +1,4 @@
+import type { HigherTdsReason } from "./salary.domain";
 import type { PaidMonth } from "./salary.domain";
 
 export interface LoanRow {
@@ -26,6 +27,8 @@ export interface EmployeeSalaryMeta {
   ifsc: string;
   workState: string;
   isContractor: boolean;
+  /** Set when the higher TDS rate applies: PAN marked inoperative, or no valid PAN on record. */
+  higherTds: HigherTdsReason | null;
 }
 
 export interface ISalaryRepository {

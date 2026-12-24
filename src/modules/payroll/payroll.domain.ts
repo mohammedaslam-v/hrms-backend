@@ -13,7 +13,7 @@
  */
 
 import type { IFieldCipher } from '../../shared/field-cipher';
-import { COMPANY_CONFIG, computeTax } from '../salary/salary.domain';
+import { COMPANY_CONFIG, computeTax, type HigherTdsReason } from '../salary/salary.domain';
 
 // ───────────────────────────── months ─────────────────────────────
 
@@ -184,6 +184,12 @@ export interface SlipInputs {
   /** Arrears (+) or recovery (−) for earlier paid months, from arrearsOwed(). */
   arrears: number;
   loanEmi: number;
+  /**
+   * Set when the higher TDS rate applies (PAN inoperative or not on record):
+   * contractors pay 20% instead of 1%, employees the higher of their normal TDS
+   * and 20% of the month's pay.
+   */
+  higherTds?: HigherTdsReason | null;
 }
 
 // ───────────────────────────── result ─────────────────────────────
@@ -221,6 +227,8 @@ export interface SlipFigures {
   eps: number;
   employerEpf: number;
   pfWage: number;
+  /** Why TDS was taken at the higher rate this month, if it was. */
+  higherTds?: HigherTdsReason | null;
 }
 
 /** The plain parts of a slip (stored as columns) beside its encrypted figures. */
@@ -252,6 +260,13 @@ export function effectiveLopDays(
 
 /** Contractors have a flat TDS (1%, u/s 194C) on everything paid. */
 export const CONTRACTOR_TDS_RATE = COMPANY_CONFIG.contractorTdsRate;
+
+/** TDS when a PAN is inoperative or missing (20%). */
+export const INOPERATIVE_PAN_TDS_RATE = COMPANY_CONFIG.inoperativePanTdsRate;
+
+/** A contractor's flat rate: 1%, or 20% when their PAN is inoperative or missing. */
+export const contractorRateFor = (higherTds: HigherTdsReason | null | undefined): number =>
+  higherTds ? INOPERATIVE_PAN_TDS_RATE : CONTRACTOR_TDS_RATE;
 
 /**
  * Extra tax a one-off payment causes for the year: tax on (the year's income
@@ -312,8 +327,9 @@ export function computeSlip(inputs: SlipInputs, adjustments: readonly PayrollAdj
     professionalTax = 0;
     // The flat rate on the month's gross including arrears; the one-off part
     // (incentive, bonus, other earnings) at the same rate, on its own line.
-    tds = Math.round((basic + inputs.arrears) * CONTRACTOR_TDS_RATE);
-    oneOffTds = Math.round(oneOff * CONTRACTOR_TDS_RATE);
+    const rate = contractorRateFor(inputs.higherTds);
+    tds = Math.round((basic + inputs.arrears) * rate);
+    oneOffTds = Math.round(oneOff * rate);
     employer = { employerPf: 0, eps: 0, employerEpf: 0, pfWage: 0 };
   } else {
     basic = Math.round(s.basicM * factor);
@@ -325,6 +341,12 @@ export function computeSlip(inputs: SlipInputs, adjustments: readonly PayrollAdj
     professionalTax = inputs.professionalTax;
     tds = computeTax(inputs.annualTaxableGross).monthly;
     oneOffTds = oneOffTdsFor(inputs.annualTaxableGross, oneOff);
+    if (inputs.higherTds) {
+      // PAN inoperative or missing: the higher of the normal TDS and 20% of
+      // what is paid this month — salary (with arrears) and one-offs alike.
+      tds = Math.max(tds, Math.round(Math.max(0, basic + hra + special + inputs.arrears) * INOPERATIVE_PAN_TDS_RATE));
+      oneOffTds = Math.max(oneOffTds, Math.round(oneOff * INOPERATIVE_PAN_TDS_RATE));
+    }
   }
 
   const gross = basic + hra + special + inputs.arrears + oneOff;
@@ -357,6 +379,7 @@ export function computeSlip(inputs: SlipInputs, adjustments: readonly PayrollAdj
       netPay: Math.max(0, raw),
       shortfall: Math.max(0, -raw),
       ...employer,
+      higherTds: inputs.higherTds ?? null,
     },
   };
 }
@@ -468,6 +491,8 @@ export function slipFiguresToJson(f: SlipFigures): string {
   for (const k of SLIP_NUMBER_FIELDS) out[k] = f[k];
   out.otherEarnings = f.otherEarnings.map((l) => ({ label: l.label, amount: l.amount }));
   out.otherDeductions = f.otherDeductions.map((l) => ({ label: l.label, amount: l.amount }));
+  // Only written when set, so a slip without it reads back as the same text.
+  if (f.higherTds) out.higherTds = f.higherTds;
   return JSON.stringify(out);
 }
 
@@ -478,6 +503,7 @@ export function slipFiguresFromJson(json: string): SlipFigures {
   for (const k of SLIP_NUMBER_FIELDS) f[k] = num(raw[k], k);
   f.otherEarnings = lines(raw.otherEarnings, 'otherEarnings');
   f.otherDeductions = lines(raw.otherDeductions, 'otherDeductions');
+  f.higherTds = raw.higherTds === 'inoperative' || raw.higherTds === 'missing' ? raw.higherTds : null;
   return f as unknown as SlipFigures;
 }
 

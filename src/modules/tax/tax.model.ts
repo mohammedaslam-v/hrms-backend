@@ -1,3 +1,4 @@
+import type { HigherTdsReason } from "../salary/salary.domain";
 export interface SlabBreakupRow {
   from: number;
   to: number | null;
@@ -55,6 +56,8 @@ export interface EmployeeTaxMeta {
   pan: string;
   dateOfJoining: string;
   isContractor: boolean;
+  /** Set when the higher TDS rate applies: PAN inoperative, or no valid PAN on record. */
+  higherTds: HigherTdsReason | null;
 }
 
 export interface MyTaxResponse {
@@ -87,6 +90,8 @@ export interface TaxRegisterRow {
   pan: string;
   /** Flat TDS, no slabs — and deducted u/s 194C, so it belongs in 26Q, not 24Q. */
   isContractor: boolean;
+  /** Set when TDS is at the higher rate (PAN inoperative / missing). */
+  higherTds: HigherTdsReason | null;
   grossSalary: number;
   stdDeduction: number;
   taxableIncome: number;
