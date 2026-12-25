@@ -2,6 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { accountLast4, maskAccount } from '../../shared/bank-mask';
 import {
+  approvalsNeededFor,
+  approveBlocker,
+  employeeLockMessage,
+  istDayOfMonth,
+  isFinalApproval,
   bankHoldBlocker,
   canApproveChange,
   cleanBankInput,
@@ -77,4 +82,28 @@ test('"changed this cycle" covers a change still on hold or made in the pay mont
   assert.equal(isChangeInCycle(change({ onHold: false, changedAt: '2026-12-02 09:00:00' }), '2026-11'), true);
   assert.equal(isChangeInCycle(change({ onHold: false, changedAt: '2026-10-31 23:00:00' }), '2026-11'), false);
   assert.equal(isChangeInCycle(change({ onHold: true, changedAt: '2026-10-31 23:00:00' }), '2026-11'), true);
+});
+
+test('employees are locked out on days 1 to 6, by India time', () => {
+  assert.equal(istDayOfMonth(new Date('2026-12-31T19:00:00Z')), 1, '1 Jan 00:30 IST');
+  assert.ok(employeeLockMessage(new Date('2027-01-01T05:00:00Z')));
+  assert.ok(employeeLockMessage(new Date('2027-01-06T18:00:00Z')), '6 Jan 23:30 IST');
+  assert.equal(employeeLockMessage(new Date('2027-01-06T18:31:00Z')), null, '7 Jan 00:01 IST');
+  assert.equal(employeeLockMessage(new Date('2027-01-31T10:00:00Z')), null);
+});
+
+test('approval rules: nobody approves their own account or entry, and the second approver differs', () => {
+  assert.equal(approvalsNeededFor('employee'), 1);
+  assert.equal(approvalsNeededFor('admin'), 2);
+  const base = { employeeId: 10, requestedBy: 1, status: 'pending' as const, approvalsNeeded: 2, firstApprovedBy: null };
+  assert.ok(approveBlocker(base, 1), 'maker');
+  assert.ok(approveBlocker(base, 10), 'own account');
+  assert.equal(approveBlocker(base, 2), null);
+  assert.equal(isFinalApproval(base), false);
+  const once = { ...base, firstApprovedBy: 2 };
+  assert.ok(approveBlocker(once, 2), 'same admin twice');
+  assert.equal(approveBlocker(once, 3), null);
+  assert.equal(isFinalApproval(once), true);
+  assert.ok(approveBlocker({ ...base, status: 'approved' }, 3));
+  assert.equal(isFinalApproval({ ...base, approvalsNeeded: 1 }), true);
 });

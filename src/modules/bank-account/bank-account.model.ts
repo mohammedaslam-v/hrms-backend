@@ -1,3 +1,5 @@
+import type { BankRequestSource, BankRequestStatus } from './bank-account.domain';
+
 /** An employee's bank details as stored. `accountNo` is the full number: never send it to a screen. */
 export interface BankDetailsRecord {
   employeeId: number;
@@ -63,6 +65,8 @@ export interface BankAccountView {
   latestChange: BankChangeState | null;
   history: BankChangeState[];
   waitHours: number;
+  /** A change waiting for admin approval, if any. */
+  pendingRequest: BankRequestView | null;
 }
 
 export interface ChangeBankDetailsDto {
@@ -87,4 +91,102 @@ export interface NewBankChange {
   newLast4: string;
   oldIfsc: string | null;
   newIfsc: string;
+}
+
+/**
+ * One row of `hrms_bank_change_requests`. The new full account number is held
+ * encrypted and is decrypted only to apply an approved request; this record
+ * carries the last four digits.
+ */
+export interface BankRequestRecord {
+  id: number;
+  employeeId: number;
+  employeeName: string;
+  employeeCode: string;
+  department: string | null;
+  source: BankRequestSource;
+  requestedBy: number;
+  requestedByName: string | null;
+  requestedAt: string;
+  status: BankRequestStatus;
+  oldBankName: string | null;
+  oldLast4: string | null;
+  oldIfsc: string | null;
+  newBankName: string;
+  newLast4: string;
+  newIfsc: string;
+  approvalsNeeded: number;
+  firstApprovedBy: number | null;
+  firstApprovedByName: string | null;
+  firstApprovedAt: string | null;
+  finalApprovedBy: number | null;
+  finalApprovedByName: string | null;
+  finalApprovedAt: string | null;
+  rejectedBy: number | null;
+  rejectedByName: string | null;
+  rejectedAt: string | null;
+  rejectReason: string | null;
+}
+
+export interface NewBankRequest {
+  employeeId: number;
+  source: BankRequestSource;
+  requestedBy: number;
+  oldBankName: string | null;
+  oldLast4: string | null;
+  oldIfsc: string | null;
+  newBankName: string;
+  newAccountNo: string;
+  newLast4: string;
+  newIfsc: string;
+  approvalsNeeded: number;
+}
+
+/** What a screen is told about a request. Never a full account number. */
+export interface BankRequestView {
+  requestId: number;
+  employeeId: number;
+  employeeName: string;
+  employeeCode: string;
+  department: string | null;
+  /** 'employee' = the person asked for it; 'admin' = an admin entered it for them. */
+  source: BankRequestSource;
+  requestedByName: string | null;
+  requestedAt: string;
+  status: BankRequestStatus;
+  oldBankName: string | null;
+  oldLast4: string | null;
+  oldIfsc: string | null;
+  newBankName: string;
+  newLast4: string;
+  newIfsc: string;
+  approvalsNeeded: number;
+  approvals: { name: string | null; at: string }[];
+  rejectedByName: string | null;
+  rejectedAt: string | null;
+  rejectReason: string | null;
+  /** The viewer may approve it now. */
+  canApprove: boolean;
+  /** Why not, when the viewer is an admin and the request is waiting. */
+  approveBlockedReason: string | null;
+  /** The viewer may reject it (an admin who neither made it nor owns the account). */
+  canReject: boolean;
+  /** The viewer made it and it is still waiting, so they may withdraw it. */
+  canCancel: boolean;
+}
+
+/** The signed-in employee's own account, masked, and their request if one is open. */
+export interface MyBankView {
+  bankName: string | null;
+  accountNoMasked: string | null;
+  ifscCode: string | null;
+  /** Their open request, or the latest decided one (so a rejection is seen). */
+  request: BankRequestView | null;
+  /** Null when they may submit today; otherwise why not. */
+  lockedReason: string | null;
+}
+
+export interface RequestDecisionDto {
+  challengeId?: string;
+  otp?: string;
 }

@@ -253,7 +253,7 @@ export const createContainer = () => {
   // Where salary goes. Payouts and Payroll ask it whether an account is still
   // waiting after a change; every change needs the admin's own OTP.
   const bankAccountService: IBankAccountService = new BankAccountService(
-    new BankAccountRepository(pool),
+    new BankAccountRepository(pool, fieldCipher),
     authService,
     otpService,
   );
