@@ -92,6 +92,7 @@ function createHarness(opts: {
         payoutId: null,
         computedAt: '2026-12-01 10:00:00',
         paidAt: null,
+        hold: null,
       });
     }
   }

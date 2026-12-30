@@ -14,6 +14,9 @@ export interface PayrollEmployeeItem {
   employmentType: string;
   workState: string;
   dateOfJoining: string;
+  dateOfLeaving: string | null;
+  /** Last working day is already past (IST). Serving notice still counts as active. */
+  resigned: boolean;
   bankName: string | null;
   /** Masked, `XXXX 1234`. */
   accountNo: string | null;
@@ -34,6 +37,8 @@ export interface PayrollEmployeeItem {
   /** "Bank changed this cycle": still waiting, or changed during this pay month. */
   bankChange: BankChangeState | null;
   isPlaceholderPay: boolean;
+  /** Why the slip is on hold, who held it and when; null unless on hold. */
+  hold: { reason: string; byName: string | null; at: string } | null;
 
   // Flat copies of `figures` (0 when not calculated), kept so the current page
   // keeps working until the frontend moves to `figures`. `tds` is regular +
@@ -62,6 +67,9 @@ export interface PayrollEmployeeItem {
 
 export interface PayrollKpis {
   onPayroll: number;
+  /** `onPayroll` split by whether the person still works here. */
+  activeCount: number;
+  resignedCount: number;
   grossPayout: number;
   netDisbursement: number;
   disbursedAmount: number;

@@ -42,7 +42,9 @@ const RUN_SELECT = `SELECT r.id, r.pay_month, r.status, r.employee_count, r.tota
   LEFT JOIN hrms_employees cb ON cb.id = r.closed_by`;
 
 const SLIP_SELECT = `SELECT id, employee_id, pay_month, status, is_contractor, month_days,
-       payable_days, lop_days, lop_overridden, payload_enc, payout_id, computed_at, paid_at
+       payable_days, lop_days, lop_overridden, payload_enc, payout_id, computed_at, paid_at,
+       hold_reason, held_at,
+       (SELECT hb.full_name FROM hrms_employees hb WHERE hb.id = hrms_payroll_slips.held_by) AS held_by_name
   FROM hrms_payroll_slips`;
 
 const ADJUSTMENT_SELECT = `SELECT a.id, a.employee_id, a.pay_month, a.kind, a.payload_enc, a.created_at,
@@ -278,14 +280,20 @@ export class PayrollRepository implements IPayrollRepository {
     });
   }
 
-  async setSlipStatus(employeeId: number, month: string, to: SlipStatus, from: SlipStatus[]): Promise<boolean> {
+  async setSlipStatus(
+    employeeId: number,
+    month: string,
+    to: SlipStatus,
+    from: SlipStatus[],
+    hold: { reason: string; by: number } | null = null,
+  ): Promise<boolean> {
     if (from.length === 0) return false;
     const [result] = await this.pool.query<ResultSetHeader>(
       `UPDATE hrms_payroll_slips s
          JOIN hrms_payroll_runs r ON r.pay_month = s.pay_month
-          SET s.status = ?
+          SET s.status = ?, s.hold_reason = ?, s.held_by = ?, s.held_at = IF(? IS NULL, NULL, NOW())
         WHERE s.employee_id = ? AND s.pay_month = ? AND s.status IN (?) AND r.status = 'open'`,
-      [to, employeeId, month, from],
+      [to, hold?.reason ?? null, hold?.by ?? null, hold?.by ?? null, employeeId, month, from],
     );
     return result.affectedRows === 1;
   }
@@ -502,6 +510,13 @@ export class PayrollRepository implements IPayrollRepository {
       payoutId: r.payout_id == null ? null : Number(r.payout_id),
       computedAt: String(r.computed_at),
       paidAt: r.paid_at ? String(r.paid_at) : null,
+      hold: r.hold_reason
+        ? {
+            reason: String(r.hold_reason),
+            byName: r.held_by_name ? String(r.held_by_name) : null,
+            at: r.held_at ? String(r.held_at) : '',
+          }
+        : null,
     };
   }
 

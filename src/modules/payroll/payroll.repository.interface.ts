@@ -53,6 +53,14 @@ export interface PayrollSlipRow {
   payoutId: number | null;
   computedAt: string;
   paidAt: string | null;
+  /** Set while the slip is on hold: why, who held it and when. */
+  hold: SlipHold | null;
+}
+
+export interface SlipHold {
+  reason: string;
+  byName: string | null;
+  at: string;
 }
 
 /** One live adjustment, decrypted. */
@@ -137,8 +145,18 @@ export interface IPayrollRepository extends IPayrollAdjustmentReader {
     by: number,
   ): Promise<SaveAdjustmentsOutcome>;
 
-  /** Moves a slip between statuses when it is in one of `from` and the run is open. True when it moved. */
-  setSlipStatus(employeeId: number, month: string, to: SlipStatus, from: SlipStatus[]): Promise<boolean>;
+  /**
+   * Moves a slip between statuses when it is in one of `from` and the run is
+   * open. True when it moved. `hold` is recorded with the move; any move
+   * without one (a release) clears the previous hold reason.
+   */
+  setSlipStatus(
+    employeeId: number,
+    month: string,
+    to: SlipStatus,
+    from: SlipStatus[],
+    hold?: { reason: string; by: number } | null,
+  ): Promise<boolean>;
 
   /**
    * Atomically locks the run and slip under FOR UPDATE, verifies the run is

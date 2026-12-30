@@ -85,6 +85,7 @@ function harness(opts: {
       payoutId: null,
       computedAt: '2026-12-01 10:00:00',
       paidAt: null,
+      hold: null,
     });
   }
   let adjustments: StoredAdjustment[] = [];
@@ -119,6 +120,7 @@ function harness(opts: {
           payoutId: null,
           computedAt: 'now',
           paidAt: null,
+          hold: null,
         });
       }
       return run;
@@ -142,14 +144,22 @@ function harness(opts: {
           payoutId: null,
           computedAt: 'now',
           paidAt: null,
+          hold: null,
         });
       }
       return 'saved';
     },
-    setSlipStatus: async (id: number, _m: string, to: SlipStatus, from: SlipStatus[]) => {
+    setSlipStatus: async (
+      id: number,
+      _m: string,
+      to: SlipStatus,
+      from: SlipStatus[],
+      hold?: { reason: string; by: number } | null,
+    ) => {
       const s = slips.get(id);
       if (!s || run?.status !== 'open' || !from.includes(s.status)) return false;
       s.status = to;
+      s.hold = hold ? { reason: hold.reason, byName: 'Admin', at: '2026-12-02 10:00:00' } : null;
       return true;
     },
     closeRun: async () => {
@@ -189,7 +199,7 @@ test('every payroll action refuses a non-admin', async () => {
     () => service.getAdjustments(STAFF, 10, MONTH),
     () => service.previewAdjustments(STAFF, 10, MONTH, { items: [] }),
     () => service.saveAdjustments(STAFF, 10, MONTH, { items: [] }),
-    () => service.holdSlip(STAFF, 10, MONTH),
+    () => service.holdSlip(STAFF, 10, MONTH, { reason: 'Bank details unverified' }),
     () => service.releaseSlip(STAFF, 10, MONTH),
     () => service.closeMonth(STAFF, MONTH),
   ];
@@ -290,11 +300,50 @@ test('preview: works the slip out without saving', async () => {
 
 test('hold and release', async () => {
   const { service } = harness({ runStatus: 'open', slipStatuses: { 10: 'draft', 11: 'paid' } });
-  assert.equal((await service.holdSlip(ADMIN, 10, MONTH)).status, 'on_hold');
-  await assert.rejects(service.holdSlip(ADMIN, 10, MONTH), /on hold/);
+  const why = { reason: 'Exit formalities pending' };
+  assert.equal((await service.holdSlip(ADMIN, 10, MONTH, why)).status, 'on_hold');
+  await assert.rejects(service.holdSlip(ADMIN, 10, MONTH, why), /on hold/);
   assert.equal((await service.releaseSlip(ADMIN, 10, MONTH)).status, 'draft');
-  await assert.rejects(service.holdSlip(ADMIN, 11, MONTH), /paid/);
-  await assert.rejects(service.holdSlip(ADMIN, 12, MONTH), /Refresh/);
+  await assert.rejects(service.holdSlip(ADMIN, 11, MONTH, why), /paid/);
+  await assert.rejects(service.holdSlip(ADMIN, 12, MONTH, why), /Refresh/);
+});
+
+test('hold: a reason is required, kept on the row, audited, and cleared on release', async () => {
+  const { service, slips, audits } = harness({ runStatus: 'open', slipStatuses: { 10: 'draft' } });
+  for (const body of [undefined, {}, { reason: '' }, { reason: '  ' }, { reason: 'ok' }, { reason: 42 }]) {
+    await assert.rejects(service.holdSlip(ADMIN, 10, MONTH, body), /reason/);
+  }
+  await assert.rejects(service.holdSlip(ADMIN, 10, MONTH, { reason: 'x'.repeat(501) }), /500/);
+  assert.equal(slips.get(10)?.status, 'draft', 'nothing moved without a reason');
+
+  const row = await service.holdSlip(ADMIN, 10, MONTH, { reason: '  Exit   formalities pending ' });
+  assert.equal(row.hold?.reason, 'Exit formalities pending');
+  assert.equal(row.hold?.byName, 'Admin');
+  assert.deepEqual(audits.at(-1), {
+    action: 'payroll.held',
+    after: { employeeId: 10, month: MONTH, reason: 'Exit formalities pending' },
+  });
+
+  const released = await service.releaseSlip(ADMIN, 10, MONTH);
+  assert.equal(released.hold, null);
+  assert.equal(slips.get(10)?.hold, null);
+});
+
+test('month view: marks resigned people and splits the headcount', async () => {
+  const roster = [
+    person(10, 'Asha'),
+    { ...person(11, 'Ravi'), dateOfLeaving: '2026-11-20' },
+    { ...person(12, 'Meera'), dateOfLeaving: '2999-01-31' },
+  ];
+  const { service } = harness({ roster, runStatus: 'open', slipStatuses: { 10: 'draft', 11: 'draft', 12: 'draft' } });
+  const view = await service.getPayrollMonthView(ADMIN, MONTH);
+  const byId = new Map(view.employees.map((e) => [e.employeeId, e]));
+  assert.equal(byId.get(10)?.resigned, false);
+  assert.equal(byId.get(11)?.resigned, true);
+  assert.equal(byId.get(12)?.resigned, false, 'serving notice is still active');
+  assert.equal(view.kpis.onPayroll, 3);
+  assert.equal(view.kpis.activeCount, 2);
+  assert.equal(view.kpis.resignedCount, 1);
 });
 
 test('close: refused while anyone is unpaid, then allowed', async () => {

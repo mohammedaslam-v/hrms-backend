@@ -151,6 +151,7 @@ test('saved slips: shows Paid vs Provisional, history shows Paid net, and expose
     payoutId: 55,
     computedAt: '2026-12-01 10:00:00',
     paidAt: '2026-12-02 10:00:00',
+    hold: null,
   };
   const savedDraft: PayrollSlipRow = { ...savedPaid, status: 'draft', paidAt: null };
 

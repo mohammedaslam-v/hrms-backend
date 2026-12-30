@@ -428,6 +428,35 @@ export const isSlipPayable = (status: SlipStatus): boolean => status === 'draft'
 export const canCloseMonth = (statuses: readonly SlipStatus[]): boolean =>
   statuses.every((s) => s === 'paid' || s === 'on_hold');
 
+export const HOLD_REASON_MIN = 3;
+export const HOLD_REASON_MAX = 500;
+
+/** The trimmed reason from a hold request body, or a message saying what is wrong with it. */
+export function parseHoldReason(body: unknown): { reason: string } | { problem: string } {
+  const raw = body && typeof body === 'object' ? (body as { reason?: unknown }).reason : undefined;
+  const reason = typeof raw === 'string' ? raw.trim().replace(/\s+/g, ' ') : '';
+  if (reason.length < HOLD_REASON_MIN) return { problem: 'Enter a reason for the hold.' };
+  if (reason.length > HOLD_REASON_MAX) return { problem: `Keep the reason under ${HOLD_REASON_MAX} characters.` };
+  return { reason };
+}
+
+/**
+ * Resigned: the last working day is already behind us. Someone serving notice
+ * (leaving date today or later) is still active, as everywhere else in HRMS.
+ * `today` is YYYY-MM-DD in IST.
+ */
+export const isResigned = (dateOfLeaving: string | null, today: string): boolean =>
+  dateOfLeaving != null && dateOfLeaving.slice(0, 10) < today;
+
+/** Today as YYYY-MM-DD in India. */
+export const istToday = (now: Date = new Date()): string =>
+  new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now);
+
 /** Why a slip may not be paid, or null when it may. */
 export function payBlocker(status: SlipStatus, figures: SlipFigures, isPlaceholderPay: boolean): string | null {
   if (!isSlipPayable(status)) return `This slip is ${status.replace('_', ' ')}.`;

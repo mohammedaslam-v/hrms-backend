@@ -13,12 +13,15 @@ import {
   daysInMonth,
   effectiveLopDays,
   isMonthKey,
+  isResigned,
   isSlipStale,
+  istToday,
   oneOffTdsFor,
   openAdjustment,
   openSlip,
   openTotals,
   parseAdjustmentBody,
+  parseHoldReason,
   payBlocker,
   sealAdjustment,
   sealSlip,
@@ -275,4 +278,25 @@ test('audit summary: kinds and the override flag, never amounts or labels', () =
   ]);
   assert.deepEqual(summary, { kinds: ['incentive'], lopOverridden: true });
   assert.ok(!JSON.stringify(summary).match(/10000|Secret|private|Medical/));
+});
+
+test('parseHoldReason: trims, squeezes spaces, and needs 3–500 characters', () => {
+  assert.deepEqual(parseHoldReason({ reason: '  Bank   proof pending ' }), { reason: 'Bank proof pending' });
+  assert.ok('problem' in parseHoldReason(undefined));
+  assert.ok('problem' in parseHoldReason({ reason: 'no' }));
+  assert.ok('problem' in parseHoldReason({ reason: 7 }));
+  assert.ok('problem' in parseHoldReason({ reason: 'x'.repeat(501) }));
+  assert.deepEqual(parseHoldReason({ reason: 'x'.repeat(500) }), { reason: 'x'.repeat(500) });
+});
+
+test('isResigned: only once the last day is behind us', () => {
+  assert.equal(isResigned(null, '2026-12-28'), false);
+  assert.equal(isResigned('2026-12-27', '2026-12-28'), true);
+  assert.equal(isResigned('2026-12-28', '2026-12-28'), false, 'last day today is still active');
+  assert.equal(isResigned('2027-01-15', '2026-12-28'), false, 'serving notice');
+});
+
+test('istToday: the date in India, not UTC', () => {
+  // 20:00 UTC on 27 Dec is 01:30 on 28 Dec in India.
+  assert.equal(istToday(new Date('2026-12-27T20:00:00Z')), '2026-12-28');
 });

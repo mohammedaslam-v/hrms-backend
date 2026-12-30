@@ -57,7 +57,12 @@ export class PayrollController {
 
   hold: RequestHandler = asyncHandler(async (req, res) => {
     const { employeeId } = req as AuthenticatedRequest;
-    const data = await this.payrollService.holdSlip(employeeId, employeeIdFrom(req), monthFrom(req.params.month));
+    const data = await this.payrollService.holdSlip(
+      employeeId,
+      employeeIdFrom(req),
+      monthFrom(req.params.month),
+      req.body,
+    );
     res.json({ success: true, data });
   });
 

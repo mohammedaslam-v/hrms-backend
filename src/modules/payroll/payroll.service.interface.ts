@@ -24,7 +24,8 @@ export interface IPayrollService {
   /** Replaces the person's adjustments for the month and saves their recalculated slip. */
   saveAdjustments(viewerId: number, employeeId: number, monthKey: string, body: unknown): Promise<PayrollEmployeeItem>;
 
-  holdSlip(viewerId: number, employeeId: number, monthKey: string): Promise<PayrollEmployeeItem>;
+  /** Body `{ reason }`: required, 3–500 characters. */
+  holdSlip(viewerId: number, employeeId: number, monthKey: string, body: unknown): Promise<PayrollEmployeeItem>;
   releaseSlip(viewerId: number, employeeId: number, monthKey: string): Promise<PayrollEmployeeItem>;
 
   closeMonth(viewerId: number, monthKey: string): Promise<{ run: PayrollRunView }>;

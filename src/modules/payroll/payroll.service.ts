@@ -18,8 +18,11 @@ import {
   computeSlip,
   daysInMonth,
   isMonthKey,
+  isResigned,
   isSlipEditable,
+  istToday,
   parseAdjustmentBody,
+  parseHoldReason,
   payBlocker,
   totalsOf,
 } from './payroll.domain';
@@ -79,6 +82,8 @@ interface RowSources {
   bankChanges: Map<number, BankChangeRecord>;
   month: string;
   viewerId: number;
+  /** YYYY-MM-DD in IST, for active / resigned. */
+  today: string;
 }
 
 export class PayrollService implements IPayrollService {
@@ -195,6 +200,7 @@ export class PayrollService implements IPayrollService {
       bankChanges,
       month,
       viewerId,
+      today: istToday(),
     };
   }
 
@@ -218,6 +224,8 @@ export class PayrollService implements IPayrollService {
       employmentType: p.employmentType,
       workState: p.workState,
       dateOfJoining: p.dateOfJoining,
+      dateOfLeaving: p.dateOfLeaving,
+      resigned: isResigned(p.dateOfLeaving, src.today),
       bankName: p.bankName,
       // Masked: the full number is read only through the logged reveal.
       accountNo: maskAccount(p.accountNo),
@@ -233,6 +241,7 @@ export class PayrollService implements IPayrollService {
       payBlocker: slipBlocker ?? bankHoldBlocker(bankChange),
       bankChange: shownChange && this.bankAccountService ? this.bankAccountService.toState(shownChange, src.viewerId) : null,
       isPlaceholderPay,
+      hold: slip?.status === 'on_hold' ? slip.hold : null,
 
       basic: f?.basic ?? 0,
       hra: f?.hra ?? 0,
@@ -262,6 +271,8 @@ export class PayrollService implements IPayrollService {
     const disbursed = withSlip.filter((r) => r.status === 'paid').reduce((a, r) => a + r.netPay, 0);
     return {
       onPayroll: withSlip.length,
+      activeCount: withSlip.filter((r) => !r.resigned).length,
+      resignedCount: withSlip.filter((r) => r.resigned).length,
       grossPayout: t.gross,
       netDisbursement: t.net,
       disbursedAmount: disbursed,
@@ -486,8 +497,8 @@ export class PayrollService implements IPayrollService {
 
   // ─────────────────────────── hold / release ───────────────────────────
 
-  async holdSlip(viewerId: number, employeeId: number, month: string): Promise<PayrollEmployeeItem> {
-    return this.moveSlip(viewerId, employeeId, month, 'hold');
+  async holdSlip(viewerId: number, employeeId: number, month: string, body: unknown): Promise<PayrollEmployeeItem> {
+    return this.moveSlip(viewerId, employeeId, month, 'hold', body);
   }
 
   async releaseSlip(viewerId: number, employeeId: number, month: string): Promise<PayrollEmployeeItem> {
@@ -499,15 +510,26 @@ export class PayrollService implements IPayrollService {
     employeeId: number,
     month: string,
     action: 'hold' | 'release',
+    body?: unknown,
   ): Promise<PayrollEmployeeItem> {
     await this.assertAdmin(viewerId);
     this.assertEmployeeId(employeeId);
     if (!isMonthKey(month)) throw ApiError.badRequest('Month must be YYYY-MM.');
 
+    let reason: string | null = null;
+    if (action === 'hold') {
+      const parsed = parseHoldReason(body);
+      if ('problem' in parsed) throw ApiError.badRequest(parsed.problem);
+      reason = parsed.reason;
+    }
+
     const moved =
       action === 'hold'
-        ? await this.payrollRepository.setSlipStatus(employeeId, month, 'on_hold', ['draft', 'failed'])
-        : await this.payrollRepository.setSlipStatus(employeeId, month, 'draft', ['on_hold']);
+        ? await this.payrollRepository.setSlipStatus(employeeId, month, 'on_hold', ['draft', 'failed'], {
+            reason: reason as string,
+            by: viewerId,
+          })
+        : await this.payrollRepository.setSlipStatus(employeeId, month, 'draft', ['on_hold'], null);
 
     if (!moved) {
       // Say why, in the order HR would check.
@@ -530,7 +552,7 @@ export class PayrollService implements IPayrollService {
       action === 'hold' ? 'payroll.held' : 'payroll.released',
       'payroll_slip',
       slip?.id ?? null,
-      { employeeId, month },
+      reason ? { employeeId, month, reason } : { employeeId, month },
     );
     return this.singleRow(employeeId, month, viewerId);
   }
