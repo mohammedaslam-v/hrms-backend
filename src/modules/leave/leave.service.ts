@@ -1,4 +1,5 @@
 import {
+  activeHolidayRequests,
   addMonths,
   ApprovalProgress,
   ApprovalStep,
@@ -8,6 +9,7 @@ import {
   formatDecisionNote,
   formatMonthRange,
   isAdminOnlyLeave,
+  isHolidayLeave,
   isSeniorApproverForDepartment,
   isSpecialSeniorApprover,
   isTwoLevelLeave,
@@ -16,9 +18,11 @@ import {
   LeaveType,
   LedgerRow,
   monthKeyOf,
+  OPTIONAL_HOLIDAY_LIMIT,
+  optionalHolidayProblem,
   parseApprovalProgress,
   projectRequest,
-  round1,
+  roundDays,
   settleAhead,
   workingDaysBetween,
 } from './leave.domain';
@@ -46,6 +50,8 @@ import {
   TeamBalanceRow,
   MyLeaveView,
   OnLeaveEmployee,
+  OptionalHolidayRecord,
+  OptionalHolidaysView,
 } from './leave.model';
 import { ApiError } from '../../utils/api-error';
 
@@ -57,6 +63,8 @@ interface Resolved {
   /** Usual weekly offs made working days by hand — see findMarkedWorkingDates. */
   workingDates: Set<string>;
   requests: StoredLeaveRequest[];
+  /** This leave year's optional holidays. */
+  optionalHolidays: OptionalHolidayRecord[];
   ledger: LeaveLedger;
   /** Kept so a proposed request can be projected through the same simulation. */
   ledgerInput: Parameters<typeof computeLedger>[0];
@@ -244,6 +252,19 @@ export class LeaveService implements ILeaveService {
       throw ApiError.badRequest('Choose which half of the day you are taking.');
     }
 
+    if (isHolidayLeave(dto.leaveType)) {
+      const problem = optionalHolidayProblem({
+        holiday: resolved.optionalHolidays.find((h) => h.id === dto.optionalHolidayId),
+        fromDate: dto.fromDate,
+        toDate: dto.toDate,
+        isHalfDay: dto.isHalfDay,
+        yearStart: resolved.year.startDate,
+        yearEnd: resolved.year.endDate,
+        taken: activeHolidayRequests(resolved.requests),
+      });
+      if (problem) throw ApiError.badRequest(problem);
+    }
+
     const preview = this.buildPreview(
       resolved,
       dto.fromDate,
@@ -400,6 +421,7 @@ export class LeaveService implements ILeaveService {
         hasViewerApproved,
         awaitingApproval,
         decisionNote: request.decisionNote ?? null,
+        holidayName: request.holidayName ?? null,
       };
     });
 
@@ -471,6 +493,7 @@ export class LeaveService implements ILeaveService {
           directManagerName: r.directManagerName ?? null,
           managerName: r.directManagerName ?? null,
           decisionNote: r.decisionNote ?? null,
+          holidayName: r.holidayName ?? null,
         };
       }),
       policy: {
@@ -725,6 +748,14 @@ export class LeaveService implements ILeaveService {
       );
     }
 
+    // An optional holiday is tied to its date and counts toward a yearly limit,
+    // so it is never reshaped here: cancel it and apply again instead.
+    if (isHolidayLeave(request.leaveType) || isHolidayLeave(dto.leaveType)) {
+      throw ApiError.badRequest(
+        'Optional holidays cannot be edited. Delete the request and apply again for the right holiday.',
+      );
+    }
+
     // Validation
     if (!dto.fromDate || !dto.toDate) {
       throw ApiError.badRequest('From date and To date are required.');
@@ -918,7 +949,7 @@ export class LeaveService implements ILeaveService {
 
     let message = `${request.ref} deleted.`;
     if (wasApproved) {
-      const paidDays = Math.max(0, round1(request.days - request.unpaidDays));
+      const paidDays = Math.max(0, roundDays(request.days - request.unpaidDays));
       if (paidDays > 0) {
         message += ` ${paidDays} day(s) returned to the balance.`;
       }
@@ -1174,11 +1205,12 @@ export class LeaveService implements ILeaveService {
       );
     }
 
-    const [holidays, requests, adjustments, workingDates] = await Promise.all([
+    const [holidays, requests, adjustments, workingDates, optionalHolidays] = await Promise.all([
       this.leaveRepository.findHolidays(year.startDate, year.endDate),
       this.leaveRepository.findRequestsInYear(employeeId, year.startDate, year.endDate),
       this.leaveRepository.sumAdjustments(employeeId, year.leaveYear),
       this.leaveRepository.findMarkedWorkingDates(employeeId, year.startDate, year.endDate),
+      this.leaveRepository.findOptionalHolidays(year.leaveYear),
     ]);
 
     const ledgerInput = {
@@ -1206,6 +1238,7 @@ export class LeaveService implements ILeaveService {
       holidaySet: new Set(holidays.map((h) => h.date)),
       workingDates,
       requests,
+      optionalHolidays,
       ledger,
       ledgerInput,
     };
@@ -1243,6 +1276,24 @@ export class LeaveService implements ILeaveService {
         unpaidDays: 0,
         canSubmit: false,
         message: 'You cannot apply for dates before your joining date.',
+      };
+    }
+
+    // An optional holiday is one paid day on its date, weekly off or not, and
+    // never touches the Earned Leave balance.
+    if (isHolidayLeave(leaveType)) {
+      const single = fromDate === toDate && !isHalfDay;
+      return {
+        days: single ? 1 : 0,
+        skippedDays: 0,
+        balanceNow: ledger.balance,
+        balanceAfter: ledger.balance,
+        paidDays: single ? 1 : 0,
+        unpaidDays: 0,
+        canSubmit: single,
+        message: single
+          ? 'Optional holiday — paid, and your leave balance is left untouched.'
+          : 'An optional holiday is a single full day.',
       };
     }
 
@@ -1303,7 +1354,7 @@ export class LeaveService implements ILeaveService {
     let balanceExplanation: string;
     if (futureCredit > 0) {
       const monthLabel = formatMonthRange(futureMonths);
-      const otherLeaves = round1(Math.max(0, ledger.balance + futureCredit - beforeBalance));
+      const otherLeaves = roundDays(Math.max(0, ledger.balance + futureCredit - beforeBalance));
       const otherPart = otherLeaves > 0 ? `, −${otherLeaves} already booked` : '';
 
       if (unpaid > 0) {
@@ -1312,7 +1363,7 @@ export class LeaveService implements ILeaveService {
         balanceExplanation = `All ${days} day${days === 1 ? '' : 's'} are covered. Balance: ${ledger.balance} (+${futureCredit} credited in ${monthLabel}${otherPart}) − ${days} day${days === 1 ? '' : 's'} = ${projected.balanceAfter} once approved.`;
       }
     } else {
-      const otherLeaves = round1(Math.max(0, ledger.balance - beforeBalance));
+      const otherLeaves = roundDays(Math.max(0, ledger.balance - beforeBalance));
       const otherPart = otherLeaves > 0 ? ` (−${otherLeaves} already booked)` : '';
 
       if (unpaid > 0) {
@@ -1337,6 +1388,22 @@ export class LeaveService implements ILeaveService {
     };
   }
 
+  private optionalHolidaysView(resolved: Resolved): OptionalHolidaysView {
+    const taken = activeHolidayRequests(resolved.requests);
+    return {
+      limit: OPTIONAL_HOLIDAY_LIMIT,
+      used: taken.length,
+      items: resolved.optionalHolidays.map((h) => {
+        const request = taken.find((t) => t.optionalHolidayId === h.id);
+        return {
+          ...h,
+          takenRef: request?.ref ?? null,
+          takenStatus: request ? (request.status as 'Pending' | 'Approved') : null,
+        };
+      }),
+    };
+  }
+
   private buildView(resolved: Resolved): MyLeaveView {
     const { context, year, requests, ledger } = resolved;
 
@@ -1351,7 +1418,9 @@ export class LeaveService implements ILeaveService {
     }
 
     for (const request of requests) {
-      if (request.status !== 'Approved' || request.leaveType === 'Unpaid') continue;
+      if (request.status !== 'Approved' || request.leaveType === 'Unpaid' || isHolidayLeave(request.leaveType)) {
+        continue;
+      }
       for (const day of eachDay(request.fromDate, request.toDate)) {
         const month = monthKeyOf(day);
         if (!monthly.has(month)) continue;
@@ -1405,8 +1474,10 @@ export class LeaveService implements ILeaveService {
           seniorApproval,
           awaitingApproval,
           decisionNote: r.decisionNote ?? null,
+          holidayName: r.holidayName ?? null,
         };
       }),
+      optionalHolidays: this.optionalHolidaysView(resolved),
       policy: {
         leaveYear: year.leaveYear,
         leavePerMonth: year.leavePerMonth,

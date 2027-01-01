@@ -7,7 +7,7 @@ import { ApplyLeaveDto } from './leave.model';
 import { ApiError } from '../../utils/api-error';
 import { asyncHandler } from '../../utils/async-handler';
 
-const LEAVE_TYPES: LeaveType[] = ['Casual', 'Sick', 'Earned', 'Unpaid'];
+const LEAVE_TYPES: LeaveType[] = ['Casual', 'Sick', 'Earned', 'Unpaid', 'Holiday'];
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 export class LeaveController {
@@ -144,6 +144,10 @@ export class LeaveController {
       halfDaySession:
         b.halfDaySession === 'first' || b.halfDaySession === 'second' ? b.halfDaySession : null,
       reason: typeof b.reason === 'string' ? b.reason.trim() : '',
+      optionalHolidayId:
+        Number.isInteger(Number(b.optionalHolidayId)) && Number(b.optionalHolidayId) > 0
+          ? Number(b.optionalHolidayId)
+          : null,
     };
   }
 

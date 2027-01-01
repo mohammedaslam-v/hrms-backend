@@ -1,5 +1,12 @@
 import { HalfDaySession, LeaveRequestRecord, LeaveType } from './leave.domain';
-import { ApplyLeaveDto, HolidayRecord, LeaveContext, LeaveYearConfig, OnLeaveEmployee } from './leave.model';
+import {
+  ApplyLeaveDto,
+  HolidayRecord,
+  LeaveContext,
+  LeaveYearConfig,
+  OnLeaveEmployee,
+  OptionalHolidayRecord,
+} from './leave.model';
 
 export interface StoredLeaveRequest extends LeaveRequestRecord {
   employeeId: number;
@@ -17,6 +24,9 @@ export interface StoredLeaveRequest extends LeaveRequestRecord {
   reason: string;
   appliedOn: string;
   decidedBy: string | null;
+  /** 'Holiday' requests: which optional holiday, and its name. */
+  optionalHolidayId?: number | null;
+  holidayName?: string | null;
 }
 
 export interface ILeaveRepository {
@@ -25,6 +35,9 @@ export interface ILeaveRepository {
 
   /** Declared closures in the range. Normally empty — see the repository note. */
   findHolidays(from: string, to: string): Promise<HolidayRecord[]>;
+
+  /** The leave year's active optional holidays, in list order. */
+  findOptionalHolidays(leaveYear: number): Promise<OptionalHolidayRecord[]>;
 
   findLeaveContext(employeeId: number): Promise<LeaveContext | null>;
 

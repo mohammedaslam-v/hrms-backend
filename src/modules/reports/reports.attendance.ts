@@ -283,12 +283,17 @@ export function lopOf(day: AttendanceDay): 'half' | 'full' | null {
  * reads "nobody logged in" differently from "leave was taken unpaid".
  */
 export function attendanceStatusLabel(day: AttendanceDay): string {
+  if (isOptionalHolidayDay(day)) return 'Holiday';
   if (day.leaveType === 'Unpaid') {
     if (day.status === 'Leave') return 'LOP full day';
     if (day.status === 'Half day') return 'LOP half day';
   }
   return day.status;
 }
+
+/** An optional holiday the person took: paid, and counted with holidays, not leave. */
+export const isOptionalHolidayDay = (day: AttendanceDay): boolean =>
+  day.status === 'Leave' && day.leaveType === 'Holiday';
 
 /** The text a deduction is explained with, when the row itself does not say. */
 export const isMissedCheckout = (day: AttendanceDay): boolean =>
@@ -300,7 +305,7 @@ export const isMissedCheckout = (day: AttendanceDay): boolean =>
  * a half day, 0 otherwise. Unpaid never draws, so it is never counted here.
  */
 export function paidLeaveOf(day: AttendanceDay): number {
-  if (!day.leaveType || day.leaveType === 'Unpaid') return 0;
+  if (!day.leaveType || day.leaveType === 'Unpaid' || day.leaveType === 'Holiday') return 0;
   if (day.status === 'Leave') return 1;
   if (day.status === 'Half day') return 0.5;
   return 0;

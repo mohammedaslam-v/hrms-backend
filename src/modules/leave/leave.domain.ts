@@ -1,13 +1,16 @@
 /**
  * Leave accrual and balance — pure functions, no database.
  *
- * Policy (Bambinos):
- *   · 2 Earned Leaves credited on the 1st of every month
- *   · 24 a year, accruing from the employee's joining month
+ * Policy (Bambinos), per leave year in hrms_leave_years:
+ *   · Earned Leave credited on the 1st of every month (2 in 2026; 1.25 from
+ *     Jan 2027), accruing from the employee's joining month
+ *   · Carry-forward into a new year is capped by carry_cap (0 from 2027: every
+ *     year starts from zero)
  *   · The LEAVE year runs January–December. This is a different cycle from the
  *     financial year (April–March), which drives payroll and tax.
- *   · There are no declared festival holidays — the 24 covers everything, so a
- *     festival day off is deducted like any other leave.
+ *   · From 2027, optional holidays: a list of dates per year, of which each
+ *     employee may take OPTIONAL_HOLIDAY_LIMIT as 'Holiday' leave. Paid, and
+ *     never drawn from the Earned Leave balance.
  *   · Leave beyond the accumulated balance is loss of pay for that month, and
  *     the shortfall is SETTLED THERE — by the salary deduction. It is not
  *     carried forward as a debt, so each month starts from zero or better and
@@ -18,7 +21,13 @@
  * transactions that produced it.
  */
 
-export type LeaveType = 'Casual' | 'Sick' | 'Earned' | 'Unpaid';
+export type LeaveType = 'Casual' | 'Sick' | 'Earned' | 'Unpaid' | 'Holiday';
+
+/** Optional holidays an employee may take in one leave year. */
+export const OPTIONAL_HOLIDAY_LIMIT = 3;
+
+/** Paid but outside the balance: an optional holiday. */
+export const isHolidayLeave = (leaveType: LeaveType): boolean => leaveType === 'Holiday';
 
 /** Which half of the day a half-day request covers. */
 export type HalfDaySession = 'first' | 'second';
@@ -334,14 +343,14 @@ export function daysByMonth(
     // count, in the month(s) the request falls in, rather than vanishing.
     if (request.days > 0) {
       const months = [...new Set(eachDay(request.fromDate, request.toDate).map(monthKeyOf))];
-      for (const month of months) out.set(month, round1(request.days / months.length));
+      for (const month of months) out.set(month, roundDays(request.days / months.length));
     }
     return out;
   }
 
   // Scale so a half-day request contributes 0.5, not 1.
   const scale = request.days / counted;
-  for (const [month, n] of out) out.set(month, round1(n * scale));
+  for (const [month, n] of out) out.set(month, roundDays(n * scale));
   return out;
 }
 
@@ -370,16 +379,18 @@ export function computeLedger(input: LedgerInput): LeaveLedger {
   const unpaidByMonth = new Map<string, number>();
 
   for (const request of approved) {
+    // Optional holidays are paid and have their own limit; the balance never sees them.
+    if (isHolidayLeave(request.leaveType)) continue;
     const target = request.leaveType === 'Unpaid' ? unpaidByMonth : paidByMonth;
     for (const [month, days] of daysByMonth(request, input.weeklyOff, input.holidays)) {
-      target.set(month, round1((target.get(month) ?? 0) + days));
+      target.set(month, roundDays((target.get(month) ?? 0) + days));
     }
   }
 
   // Carry-forward is capped by policy, and adjustments (encashment, lapse,
   // corrections) are applied at the start of the year.
   const opening = Math.min(input.openingLeave, input.carryCap);
-  let running = round1(opening + input.adjustments);
+  let running = roundDays(opening + input.adjustments);
 
   const rows: LedgerRow[] = [];
   let credited = 0;
@@ -393,22 +404,22 @@ export function computeLedger(input: LedgerInput): LeaveLedger {
     const unpaid = unpaidByMonth.get(month) ?? 0;
 
     // What the month has to spend, before this month's leave is taken out.
-    const spendable = round1(running + credit);
+    const spendable = roundDays(running + credit);
 
     // Days taken beyond what the month could cover are this month's loss of pay,
     // recovered from salary. Days the employee chose as unpaid are LOP outright.
     const covered = Math.min(taken, Math.max(0, spendable));
-    const shortfall = round1(taken - covered);
-    const lop = round1(shortfall + unpaid);
+    const shortfall = roundDays(taken - covered);
+    const lop = roundDays(shortfall + unpaid);
 
     // Only the covered days come off the balance. The shortfall is settled by
     // the salary deduction, so it is not carried into the next month as a debt —
     // a balance below zero here can only come from an adjustment, never a LOP.
-    running = round1(spendable - covered);
+    running = roundDays(spendable - covered);
 
-    credited = round1(credited + credit);
-    takenTotal = round1(takenTotal + taken);
-    lopTotal = round1(lopTotal + lop);
+    credited = roundDays(credited + credit);
+    takenTotal = roundDays(takenTotal + taken);
+    lopTotal = roundDays(lopTotal + lop);
 
     // Months before joining or after leaving contribute nothing, so they are
     // left out of the statement rather than shown as empty rows.
@@ -416,7 +427,7 @@ export function computeLedger(input: LedgerInput): LeaveLedger {
   }
 
   const pending = input.requests
-    .filter((r) => r.status === 'Pending' && r.leaveType !== 'Unpaid')
+    .filter((r) => r.status === 'Pending' && r.leaveType !== 'Unpaid' && !isHolidayLeave(r.leaveType))
     .reduce((sum, r) => sum + r.days, 0);
 
   const lastLeaveOn =
@@ -432,10 +443,10 @@ export function computeLedger(input: LedgerInput): LeaveLedger {
     credited,
     taken: takenTotal,
     lop: lopTotal,
-    pending: round1(pending),
+    pending: roundDays(pending),
     adjustments: input.adjustments,
     balance: running,
-    available: round1(running - pending),
+    available: roundDays(running - pending),
     upcomingLop: 0,
     rows,
     lastLeaveOn,
@@ -454,7 +465,7 @@ export function settlementMonth(
 ): string {
   let last = uptoMonth;
   for (const r of requests) {
-    if (r.status !== 'Approved' || r.leaveType === 'Unpaid') continue;
+    if (r.status !== 'Approved' || r.leaveType === 'Unpaid' || isHolidayLeave(r.leaveType)) continue;
     const month = monthKeyOf(r.toDate);
     if (month > last) last = month;
   }
@@ -482,8 +493,8 @@ export function settleAhead(input: LedgerInput, yearEnd: string): LeaveLedger {
   const ahead = computeLedger({ ...input, uptoMonth: through });
   return {
     ...ledger,
-    available: round1(Math.max(0, ahead.balance - ahead.pending)),
-    upcomingLop: round1(ahead.lop - ledger.lop),
+    available: roundDays(Math.max(0, ahead.balance - ahead.pending)),
+    upcomingLop: roundDays(ahead.lop - ledger.lop),
   };
 }
 
@@ -533,20 +544,62 @@ export function projectRequest(
   });
 
   const futureRows = before.rows.filter((r) => r.month > input.uptoMonth);
-  const futureCredit = round1(futureRows.reduce((sum, r) => sum + r.credit, 0));
+  const futureCredit = roundDays(futureRows.reduce((sum, r) => sum + r.credit, 0));
   const futureMonths = futureRows.map((r) => r.month);
 
-  const lopDays = round1(Math.max(0, after.lop - before.lop));
+  const lopDays = roundDays(Math.max(0, after.lop - before.lop));
   return {
     lopDays,
     balanceAfter: after.balance,
-    paidDays: round1(proposed.days - lopDays),
+    paidDays: roundDays(proposed.days - lopDays),
     futureCredit,
     futureMonths,
     beforeBalance: before.balance,
   };
 }
 
-/** Half-days mean one decimal place; floats would drift over a year of sums. */
-export const round1 = (n: number): number => Math.round(n * 10) / 10;
+/**
+ * Leave figures to two decimal places: half days need one, a 1.25 monthly
+ * credit needs two. Rounding every step stops floats drifting over a year of sums.
+ */
+export const roundDays = (n: number): number => Math.round(n * 100) / 100;
 
+
+// ---------------------------------------------------------------- optional holidays
+
+/** Pending and approved Holiday requests, the ones that count toward the limit. */
+export const activeHolidayRequests = <T extends { leaveType: LeaveType; status: LeaveStatus }>(requests: T[]): T[] =>
+  requests.filter((r) => isHolidayLeave(r.leaveType) && (r.status === 'Pending' || r.status === 'Approved'));
+
+/**
+ * Why a Holiday request cannot be made, or null when it can. One full day, on
+ * the holiday's own date (or, for an undated one such as Diwali, on a date the
+ * employee picks inside the leave year), at most once per holiday and at most
+ * OPTIONAL_HOLIDAY_LIMIT a year. A weekly off is allowed: some people work them.
+ */
+export function optionalHolidayProblem(input: {
+  holiday: { id: number; name: string; date: string | null } | undefined;
+  fromDate: string;
+  toDate: string;
+  isHalfDay: boolean;
+  yearStart: string;
+  yearEnd: string;
+  /** This employee's pending/approved Holiday requests in the year. */
+  taken: { optionalHolidayId?: number | null }[];
+}): string | null {
+  const { holiday, fromDate, toDate } = input;
+  if (!holiday) return 'Choose which holiday you are taking.';
+  if (input.isHalfDay) return 'An optional holiday is taken as a full day.';
+  if (fromDate !== toDate) return 'An optional holiday is a single day.';
+  if (holiday.date && fromDate !== holiday.date) return `${holiday.name} falls on ${holiday.date}.`;
+  if (fromDate < input.yearStart || fromDate > input.yearEnd) {
+    return `Pick a date for ${holiday.name} within this leave year.`;
+  }
+  if (input.taken.some((t) => t.optionalHolidayId === holiday.id)) {
+    return `You have already applied for ${holiday.name}.`;
+  }
+  if (input.taken.length >= OPTIONAL_HOLIDAY_LIMIT) {
+    return `You have already used all ${OPTIONAL_HOLIDAY_LIMIT} optional holidays this year.`;
+  }
+  return null;
+}

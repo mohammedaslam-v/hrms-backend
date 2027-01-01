@@ -19,6 +19,9 @@ import {
   workingDaysBetween,
   settleAhead,
   settlementMonth,
+  optionalHolidayProblem,
+  activeHolidayRequests,
+  OPTIONAL_HOLIDAY_LIMIT,
 } from './leave.domain';
 
 /** The leave year runs January–December, unlike the financial year. */
@@ -572,5 +575,98 @@ describe('settleAhead — approved leave in months ahead is settled now', () => 
     const next = request(3000, 'Earned', '2027-01-04', '2027-01-04', 1);
     assert.equal(settlementMonth([...base.requests, next], '2026-11', '2026-12-31'), '2026-12');
     assert.equal(settlementMonth([], '2026-11', '2026-12-31'), '2026-11');
+  });
+});
+
+describe('2027 policy: 1.25 a month, no carry forward, optional holidays', () => {
+  const y2027 = {
+    openingLeave: 8, // last year's figure on the employee row; must not carry
+    carryCap: 0,
+    weeklyOff: ['Sun'],
+    holidays: new Set<string>(),
+    dateOfJoining: '2024-05-27',
+    dateOfLeaving: null,
+    yearStart: '2027-01-01',
+    leavePerMonth: 1.25,
+    uptoMonth: '2027-01',
+    adjustments: 0,
+    requests: [] as LeaveRequestRecord[],
+  };
+  const req = (over: Partial<LeaveRequestRecord>): LeaveRequestRecord => ({
+    id: 1, ref: 'LV-1', leaveType: 'Earned', fromDate: '2027-01-04', toDate: '2027-01-04',
+    days: 1, unpaidDays: 0, status: 'Approved', ...over,
+  });
+
+  it('starts the year from zero and credits 1.25 in January', () => {
+    const l = computeLedger(y2027);
+    assert.equal(l.opening, 0);
+    assert.equal(l.balance, 1.25);
+  });
+
+  it('keeps quarter days exact over a year', () => {
+    const l = computeLedger({ ...y2027, uptoMonth: '2027-12' });
+    assert.equal(l.credited, 15);
+    assert.equal(l.balance, 15);
+  });
+
+  it('two days in January: 1.25 paid, 0.75 loss of pay', () => {
+    const l = computeLedger({ ...y2027, requests: [req({ toDate: '2027-01-05', days: 2 })] });
+    assert.equal(l.lop, 0.75);
+    assert.equal(l.balance, 0);
+  });
+
+  it('an optional holiday never touches the balance or the LOP', () => {
+    const l = computeLedger({
+      ...y2027,
+      requests: [req({ leaveType: 'Holiday', fromDate: '2027-01-01', toDate: '2027-01-01' })],
+    });
+    assert.equal(l.balance, 1.25);
+    assert.equal(l.lop, 0);
+    assert.equal(l.taken, 0);
+    const pending = computeLedger({
+      ...y2027,
+      requests: [req({ leaveType: 'Holiday', status: 'Pending', fromDate: '2027-01-26', toDate: '2027-01-26' })],
+    });
+    assert.equal(pending.available, 1.25);
+  });
+
+  describe('optionalHolidayProblem', () => {
+    const newYear = { id: 1, name: "New Year's Day", date: '2027-01-01' };
+    const diwali = { id: 2, name: 'Diwali', date: null };
+    const ok = {
+      fromDate: '2027-01-01', toDate: '2027-01-01', isHalfDay: false,
+      yearStart: '2027-01-01', yearEnd: '2027-12-31', taken: [] as { optionalHolidayId?: number | null }[],
+    };
+
+    it('accepts a dated holiday on its date, and an undated one on a chosen date', () => {
+      assert.equal(optionalHolidayProblem({ ...ok, holiday: newYear }), null);
+      assert.equal(optionalHolidayProblem({ ...ok, holiday: diwali, fromDate: '2027-10-29', toDate: '2027-10-29' }), null);
+    });
+
+    it('refuses a missing holiday, a half day, a range, the wrong date, or a date outside the year', () => {
+      assert.match(optionalHolidayProblem({ ...ok, holiday: undefined }) ?? '', /Choose/);
+      assert.match(optionalHolidayProblem({ ...ok, holiday: newYear, isHalfDay: true }) ?? '', /full day/);
+      assert.match(optionalHolidayProblem({ ...ok, holiday: newYear, toDate: '2027-01-02' }) ?? '', /single day/);
+      assert.match(optionalHolidayProblem({ ...ok, holiday: newYear, fromDate: '2027-01-02', toDate: '2027-01-02' }) ?? '', /falls on/);
+      assert.match(optionalHolidayProblem({ ...ok, holiday: diwali, fromDate: '2028-10-17', toDate: '2028-10-17' }) ?? '', /within/);
+    });
+
+    it('refuses the same holiday twice, and a fourth', () => {
+      assert.match(optionalHolidayProblem({ ...ok, holiday: newYear, taken: [{ optionalHolidayId: 1 }] }) ?? '', /already applied/);
+      const three = [{ optionalHolidayId: 3 }, { optionalHolidayId: 4 }, { optionalHolidayId: 5 }];
+      assert.equal(three.length, OPTIONAL_HOLIDAY_LIMIT);
+      assert.match(optionalHolidayProblem({ ...ok, holiday: newYear, taken: three }) ?? '', /all 3/);
+    });
+
+    it('counts only pending and approved Holiday requests toward the limit', () => {
+      const list = [
+        req({ leaveType: 'Holiday', status: 'Approved' }),
+        req({ leaveType: 'Holiday', status: 'Pending' }),
+        req({ leaveType: 'Holiday', status: 'Rejected' }),
+        req({ leaveType: 'Holiday', status: 'Cancelled' }),
+        req({ leaveType: 'Earned', status: 'Approved' }),
+      ];
+      assert.equal(activeHolidayRequests(list).length, 2);
+    });
   });
 });

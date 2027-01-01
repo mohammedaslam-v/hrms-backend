@@ -765,18 +765,20 @@ export function applyBalanceShortfall<
   const out = bars.map((bar) => ({ ...bar }));
 
   for (const row of months) {
-    const shortfall = Math.round((row.lop - row.unpaid) * 10) / 10;
+    // Two decimals: a 1.25 monthly credit leaves quarter days.
+    const shortfall = Math.round((row.lop - row.unpaid) * 100) / 100;
     if (shortfall <= 0) continue;
-    let covered = Math.round((row.taken - shortfall) * 10) / 10;
+    let covered = Math.round((row.taken - shortfall) * 100) / 100;
 
     for (const bar of out) {
       if (!bar.date.startsWith(row.month)) continue;
-      if (bar.leaveType == null || bar.leaveType === 'Unpaid') continue;
+      // Unpaid is already LOP; an optional holiday never draws on the balance.
+      if (bar.leaveType == null || bar.leaveType === 'Unpaid' || bar.leaveType === 'Holiday') continue;
       if (bar.status !== 'Leave' && bar.status !== 'Half day') continue;
 
       const weight = bar.status === 'Half day' ? 0.5 : 1;
       if (covered >= weight) {
-        covered = Math.round((covered - weight) * 10) / 10;
+        covered = Math.round((covered - weight) * 100) / 100;
         continue;
       }
       bar.leaveType = 'Unpaid';

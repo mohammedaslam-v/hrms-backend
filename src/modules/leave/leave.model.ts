@@ -42,6 +42,26 @@ export interface HolidayRecord {
   name: string;
 }
 
+/** One of the year's optional holidays. No date = the employee picks it (e.g. Diwali). */
+export interface OptionalHolidayRecord {
+  id: number;
+  leaveYear: number;
+  name: string;
+  date: string | null;
+}
+
+/** The year's optional holidays as one employee sees them. */
+export interface OptionalHolidaysView {
+  limit: number;
+  /** Holiday requests pending or approved this year. */
+  used: number;
+  items: (OptionalHolidayRecord & {
+    /** The employee's pending or approved request for it, if any. */
+    takenRef: string | null;
+    takenStatus: 'Pending' | 'Approved' | null;
+  })[];
+}
+
 export interface ApplyLeaveDto {
   leaveType: LeaveType;
   /** Required when isHalfDay — which half the employee is taking. */
@@ -50,6 +70,8 @@ export interface ApplyLeaveDto {
   toDate: string;
   isHalfDay: boolean;
   reason: string;
+  /** Required for leaveType 'Holiday': which optional holiday. */
+  optionalHolidayId?: number | null;
 }
 
 /** Live feedback for the apply form, before anything is written. */
@@ -99,7 +121,10 @@ export interface MyLeaveView {
     seniorApproval?: ApprovalStep | null;
     awaitingApproval?: 'direct' | 'senior' | 'both' | null;
     decisionNote?: string | null;
+    /** Name of the optional holiday, for 'Holiday' requests. */
+    holidayName?: string | null;
   })[];
+  optionalHolidays: OptionalHolidaysView;
   // The holiday calendar is not part of this view — per the design it belongs to
   // Leave approvals (Policy & holidays). Holidays are still applied server-side
   // when counting the working days in a request.
@@ -154,6 +179,7 @@ export interface PendingApproval {
   hasViewerApproved?: boolean;
   awaitingApproval?: 'direct' | 'senior' | 'both' | null;
   decisionNote?: string | null;
+  holidayName?: string | null;
 }
 
 /** One row of the consolidated team balances table. */
@@ -188,6 +214,7 @@ export interface ApprovalsView {
     directManagerName?: string | null;
     managerName?: string | null;
     decisionNote?: string | null;
+    holidayName?: string | null;
   })[];
   policy: {
     leaveYear: number;

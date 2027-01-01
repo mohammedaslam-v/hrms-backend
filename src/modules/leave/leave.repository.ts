@@ -4,7 +4,14 @@ import {
   ILeaveRepository,
   StoredLeaveRequest,
 } from './leave.repository.interface';
-import { ApplyLeaveDto, HolidayRecord, LeaveContext, LeaveYearConfig, OnLeaveEmployee } from './leave.model';
+import {
+  ApplyLeaveDto,
+  HolidayRecord,
+  LeaveContext,
+  LeaveYearConfig,
+  OnLeaveEmployee,
+  OptionalHolidayRecord,
+} from './leave.model';
 import { recordAudit } from '../../shared/audit';
 
 interface LeaveYearRow extends RowDataPacket {
@@ -53,6 +60,8 @@ interface RequestRow extends RowDataPacket {
   direct_manager_name?: string | null;
   grand_manager_id?: number | null;
   grand_manager_name?: string | null;
+  optional_holiday_id?: number | null;
+  holiday_name?: string | null;
 }
 
 interface SumRow extends RowDataPacket {
@@ -64,7 +73,9 @@ const REQUEST_COLUMNS = `l.id, l.employee_id, l.ref, l.leave_type, l.from_date, 
   l.status, l.reason, l.applied_on, l.decision_note, d.full_name AS decided_by_name,
   e.full_name AS employee_name, e.employee_code, e.designation,
   COALESCE(dep.name, e.department) AS department, e.manager_id,
-  m.full_name AS direct_manager_name, m.manager_id AS grand_manager_id, gm.full_name AS grand_manager_name`;
+  m.full_name AS direct_manager_name, m.manager_id AS grand_manager_id, gm.full_name AS grand_manager_name,
+  l.optional_holiday_id,
+  (SELECT oh.name FROM hrms_optional_holidays oh WHERE oh.id = l.optional_holiday_id) AS holiday_name`;
 
 const mapRequest = (row: RequestRow): StoredLeaveRequest => ({
   id: row.id,
@@ -90,6 +101,8 @@ const mapRequest = (row: RequestRow): StoredLeaveRequest => ({
   reason: row.reason,
   appliedOn: row.applied_on,
   decidedBy: row.decided_by_name,
+  optionalHolidayId: row.optional_holiday_id != null ? Number(row.optional_holiday_id) : null,
+  holidayName: row.holiday_name ?? null,
 });
 
 export class LeaveRepository implements ILeaveRepository {
@@ -126,6 +139,22 @@ export class LeaveRepository implements ILeaveRepository {
       [from, to],
     );
     return rows.map((r) => ({ date: r.holiday_date, name: r.name }));
+  }
+
+  async findOptionalHolidays(leaveYear: number): Promise<OptionalHolidayRecord[]> {
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      `SELECT id, leave_year, name, holiday_date
+         FROM hrms_optional_holidays
+        WHERE leave_year = ? AND is_active = 1
+        ORDER BY sort_order, holiday_date, id`,
+      [leaveYear],
+    );
+    return rows.map((r) => ({
+      id: Number(r.id),
+      leaveYear: Number(r.leave_year),
+      name: String(r.name),
+      date: r.holiday_date ? String(r.holiday_date).slice(0, 10) : null,
+    }));
   }
 
   async findMarkedWorkingDates(employeeId: number, from: string, to: string): Promise<Set<string>> {
@@ -415,8 +444,8 @@ export class LeaveRepository implements ILeaveRepository {
     const [result] = await this.pool.execute<ResultSetHeader>(
       `INSERT INTO hrms_leave_requests
          (ref, employee_id, leave_type, from_date, to_date, days, is_half_day, half_day_session,
-          reason, status, applied_on)
-       VALUES ('', ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', CURDATE())`,
+          reason, optional_holiday_id, status, applied_on)
+       VALUES ('', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', CURDATE())`,
       [
         employeeId,
         dto.leaveType,
@@ -426,6 +455,7 @@ export class LeaveRepository implements ILeaveRepository {
         dto.isHalfDay ? 1 : 0,
         dto.isHalfDay ? (dto.halfDaySession ?? null) : null,
         dto.reason,
+        dto.leaveType === 'Holiday' ? (dto.optionalHolidayId ?? null) : null,
       ],
     );
 

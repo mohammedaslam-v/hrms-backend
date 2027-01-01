@@ -33,6 +33,7 @@ import {
   isMissedCheckout,
   lopOf,
   attendanceStatusLabel,
+  isOptionalHolidayDay,
   paidLeaveOf,
   settleLeaveShortfall,
   shiftLabel,
@@ -1059,7 +1060,8 @@ export class ReportsService implements IReportsService {
       // be judged on, so 'Not in yet' stays out of both.
       const noLogin = count('No login');
       const weeklyOff = count('Weekly off');
-      const holiday = count('Holiday');
+      // Declared closures plus the optional holidays this person took.
+      const holiday = count('Holiday') + days.filter(isOptionalHolidayDay).length;
 
       // Working days are the calendar: every day in the period the person was
       // employed, less their weekly offs and declared holidays. A day on leave
